@@ -105,6 +105,8 @@ This is the largest resource — most of the BIM-specific value-add lives here.
 
 ## 7. Comment
 
+Comments are backed by Speckle **Issues** (Speckle deprecated its comment API). On older self-hosted servers that don't have the Issues API, the node automatically falls back to the legacy comment API (likewise for File import and User search). Create makes an issue (title = first line of the text), Reply adds an issue reply, Archive sets the issue to `resolved` (or back to `open`), Edit changes the issue description (replies can't be edited), and Get Project Comments lists issues with their replies.
+
 | Operation | Value | Description |
 |---|---|---|
 | Create | `create` | Create a comment on a project/object |

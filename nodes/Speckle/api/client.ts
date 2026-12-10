@@ -257,6 +257,32 @@ export class SpeckleClient {
     }
   }
 
+  /**
+   * Runs the current operation; if the server's schema does not support it
+   * (older self-hosted servers), runs the legacy operation instead.
+   * Only schema/validation errors trigger the fallback - auth, permission and
+   * data errors are re-thrown unchanged.
+   */
+  async makeGraphQLRequestWithFallback(
+    query: string,
+    variables: any,
+    legacyQuery: string,
+    legacyVariables: any = variables,
+  ): Promise<any> {
+    try {
+      return await this.makeGraphQLRequest(query, variables);
+    } catch (error: any) {
+      const message = String(error?.message ?? '');
+      const unsupported = /Cannot query field|Unknown (type|argument|field)|is not defined by type|GRAPHQL_VALIDATION_FAILED|Unknown directive/i.test(message);
+      if (!unsupported) throw error;
+      if (this.debug) {
+        // eslint-disable-next-line no-console
+        console.debug('[Speckle] Server does not support the current API, falling back to legacy operation', message.slice(0, 300));
+      }
+      return this.makeGraphQLRequest(legacyQuery, legacyVariables);
+    }
+  }
+
   async makeGraphQLRequest(query: string, variables?: any, allowCompatibilityRetry = true): Promise<any> {
     const debug = this.debug;
 

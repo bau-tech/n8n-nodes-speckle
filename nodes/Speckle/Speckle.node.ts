@@ -10,6 +10,7 @@ import {
 } from 'n8n-workflow';
 import { queries } from './graphql/queries';
 import { mutations } from './graphql/mutations';
+import { legacyQueries, legacyMutations } from './graphql/legacy';
 import { SpeckleClient } from './api/client';
 import { SpeckleError } from './utils/errors';
 import { Resource, Operation, SpeckleCredentials } from './types';
@@ -3596,15 +3597,11 @@ export class Speckle implements INodeType {
 								}
 
 								// 3. Trigger Import
-								const importResp = await client.makeGraphQLRequest(mutations.startFileImport, {
-									projectId,
-									modelId,
-									fileId,
-									etag
-								});
+								const importVars = { projectId, modelId, fileId, etag };
+								const importResp = await client.makeGraphQLRequestWithFallback(mutations.startFileImport, importVars, legacyMutations.startFileImport);
 
 								responseData = {
-									success: importResp.fileUploadMutations.startFileImport,
+									ingestion: importResp.fileUploadMutations.startFileIngestion ?? importResp.fileUploadMutations.startFileImport,
 									fileId,
 									fileName,
 									message: 'File uploaded and import started'
@@ -5377,8 +5374,8 @@ export class Speckle implements INodeType {
 						} else if (operation === 'search') {
 							const query = this.getNodeParameter('query', i) as string;
 							const limit = this.getNodeParameter('limit', i, 10) as number;
-							const response = await client.makeGraphQLRequest(queries.userSearch, { query, limit });
-							responseData = response.userSearch.items;
+							const response = await client.makeGraphQLRequestWithFallback(queries.userSearch, { query, limit }, legacyQueries.userSearch);
+							responseData = (response.users ?? response.userSearch).items;
 						}
 						break;
 					}
@@ -5395,53 +5392,65 @@ export class Speckle implements INodeType {
 							content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 						});
 
+						// Comments are backed by Speckle Issues (the legacy comment API is deprecated).
+						const issueTitle = (text: string) => {
+							const firstLine = text.split('\n')[0].trim();
+							return (firstLine.length > 80 ? firstLine.slice(0, 77) + '...' : firstLine) || 'Comment';
+						};
+
 						if (operation === 'create') {
 							const text = this.getNodeParameter('commentText', i) as string;
 							const resourceIdString = this.getNodeParameter('resourceIdString', i, '') as string;
 
-							const response = await client.makeGraphQLRequest(mutations.commentCreate, {
+							const response = await client.makeGraphQLRequestWithFallback(mutations.commentCreate, {
 								projectId,
-								content: buildTipTapDoc(text),
-								resourceIdString,
-							});
-							responseData = response.commentMutations.create;
+								title: issueTitle(text),
+								description: buildTipTapDoc(text),
+								resourceIdString: resourceIdString || null,
+							}, legacyMutations.commentCreate, { projectId, content: buildTipTapDoc(text), resourceIdString });
+							responseData = response.projectMutations?.issues?.createIssue ?? response.commentMutations.create;
 						} else if (operation === 'reply') {
 							const text = this.getNodeParameter('commentText', i) as string;
 							const commentId = this.getNodeParameter('commentId', i) as string;
 
-							const response = await client.makeGraphQLRequest(mutations.commentReply, {
+							const response = await client.makeGraphQLRequestWithFallback(mutations.commentReply, {
 								projectId,
-								threadId: commentId,
-								content: buildTipTapDoc(text),
-							});
-							responseData = response.commentMutations.reply;
+								issueId: commentId,
+								description: buildTipTapDoc(text),
+							}, legacyMutations.commentReply, { projectId, threadId: commentId, content: buildTipTapDoc(text) });
+							responseData = response.projectMutations?.issues?.createReply ?? response.commentMutations.reply;
 						} else if (operation === 'archive') {
 							const commentId = this.getNodeParameter('commentId', i) as string;
 							const archived = this.getNodeParameter('archived', i, true) as boolean;
 
-							const response = await client.makeGraphQLRequest(mutations.commentArchive, { projectId, commentId, archived });
-							responseData = { success: response.commentMutations.archive, commentId, archived };
+							const response = await client.makeGraphQLRequestWithFallback(mutations.commentSetStatus, {
+								projectId,
+								issueId: commentId,
+								status: archived ? 'resolved' : 'open',
+							}, legacyMutations.commentArchive, { projectId, commentId, archived });
+							responseData = {
+								success: response.projectMutations ? !!response.projectMutations.issues.updateIssue : !!response.commentMutations.archive,
+								commentId,
+								archived,
+							};
 						} else if (operation === 'edit') {
 							const text = this.getNodeParameter('commentText', i) as string;
 							const commentId = this.getNodeParameter('commentId', i) as string;
 
-							const response = await client.makeGraphQLRequest(mutations.commentEdit, {
+							const response = await client.makeGraphQLRequestWithFallback(mutations.commentEdit, {
 								projectId,
-								commentId,
-								content: buildTipTapDoc(text),
-							});
-							responseData = response.commentMutations.edit;
+								issueId: commentId,
+								description: buildTipTapDoc(text),
+							}, legacyMutations.commentEdit, { projectId, commentId, content: buildTipTapDoc(text) });
+							responseData = response.projectMutations?.issues?.updateIssue ?? response.commentMutations.edit;
 						} else if (operation === 'markViewed') {
 							const commentId = this.getNodeParameter('commentId', i) as string;
 
-							const response = await client.makeGraphQLRequest(mutations.commentMarkViewed, { projectId, commentId });
-							responseData = { success: response.commentMutations.markViewed, commentId };
+							const response = await client.makeGraphQLRequestWithFallback(mutations.commentMarkViewed, { projectId, issueId: commentId }, legacyMutations.commentMarkViewed, { projectId, commentId });
+							responseData = { success: response.projectMutations?.issues?.markIssueViewed ?? response.commentMutations.markViewed, commentId };
 						} else if (operation === 'getProjectComments') {
 							const limit = this.getNodeParameter('limit', i, 20) as number;
-							const response = await client.makeGraphQLRequest(queries.projectComments, {
-								projectId,
-								limit
-							});
+							const response = await client.makeGraphQLRequestWithFallback(queries.projectComments, { projectId, limit }, legacyQueries.projectComments);
 
 							// Helper function to extract text from nested document structure
 							const extractText = (textObj: any): string => {
@@ -5468,15 +5477,18 @@ export class Speckle implements INodeType {
 								return '';
 							};
 
-							const commentText = (comment: any): string => extractText(comment?.text) || comment?.rawText || '';
+							const commentText = (comment: any): string => extractText(comment?.description) || comment?.rawDescription || '';
+							const participant = (a: any) => (a ? { id: (a.user ?? a).id, name: (a.user ?? a).name, avatar: (a.user ?? a).avatar } : null);
 
 							// Process comment threads with sorting and text extraction
-							const processedThreads = response.project.commentThreads.items.map((thread: any) => {
+							const processedThreads = response.project.issues.items.map((thread: any) => {
 								const processedThread: any = {
 									id: thread.id,
 									createdAt: thread.createdAt,
 									updatedAt: thread.updatedAt,
-									archived: thread.archived,
+									archived: thread.status === 'resolved' || thread.archived === true,
+									status: thread.status,
+									title: thread.title,
 									replyCount: thread.replies.totalCount,
 								};
 
@@ -5484,9 +5496,9 @@ export class Speckle implements INodeType {
 									id: thread.id,
 									text: commentText(thread),
 									createdAt: thread.createdAt,
-									archived: thread.archived,
-									author: thread.author ?? null,
-									rawText: thread.text ?? thread.rawText ?? null,
+									archived: thread.status === 'resolved' || thread.archived === true,
+									author: participant(thread.author),
+									rawText: thread.rawDescription ?? null,
 								};
 
 								const sortedReplies = [...(thread.replies.items ?? [])]
@@ -5496,9 +5508,8 @@ export class Speckle implements INodeType {
 									id: reply.id,
 									text: commentText(reply),
 									createdAt: reply.createdAt,
-									archived: reply.archived,
-									author: reply.author,
-									rawText: reply.text ?? reply.rawText ?? null,
+									author: participant(reply.author),
+									rawText: reply.rawDescription ?? null,
 								}));
 
 								return processedThread;
@@ -5509,7 +5520,7 @@ export class Speckle implements INodeType {
 									id: response.project.id,
 									name: response.project.name,
 								},
-								totalThreads: response.project.commentThreads.totalCount,
+								totalThreads: response.project.issues.totalCount,
 								threads: processedThreads,
 							};
 						}

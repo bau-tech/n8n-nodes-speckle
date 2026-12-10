@@ -139,7 +139,7 @@ export const queries = {
 
   userSearch: `
     query($query: String!, $limit: Int = 10) {
-      userSearch(query: $query, limit: $limit) {
+      users(input: { query: $query, limit: $limit }) {
         items {
           id
           name
@@ -166,37 +166,25 @@ export const queries = {
       project(id: $projectId) {
         id
         name
-        commentThreads(limit: $limit) {
+        issues(input: { limit: $limit }) {
           totalCount
           items {
             id
-            text {
-              doc
-            }
-            rawText
+            title
+            status
+            description { doc }
+            rawDescription
             createdAt
             updatedAt
-            archived
-            author {
-              id
-              name
-              avatar
-            }
+            author { id user { id name avatar } }
             replies {
               totalCount
               items {
                 id
-                text {
-                  doc
-                }
-                rawText
+                description { doc }
+                rawDescription
                 createdAt
-                archived
-                author {
-                  id
-                  name
-                  avatar
-                }
+                author { id user { id name avatar } }
               }
             }
           }

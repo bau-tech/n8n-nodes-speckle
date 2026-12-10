@@ -1,3 +1,4 @@
+import { legacyMutations } from '../../../nodes/Speckle/graphql/legacy';
 import { mutations } from '../../../nodes/Speckle/graphql/mutations';
 
 describe('GraphQL Mutations', () => {
@@ -49,20 +50,24 @@ describe('GraphQL Mutations', () => {
         });
     });
 
-    describe('Comment Mutations', () => {
+    describe('Comment Mutations (Issues API)', () => {
         it('should have commentCreate mutation', () => {
-            expect(mutations.commentCreate).toBeDefined();
-            expect(mutations.commentCreate).toContain('commentMutations');
-            expect(mutations.commentCreate).toContain('$projectId: String!');
-            expect(mutations.commentCreate).toContain('$content: JSONObject!');
-            expect(mutations.commentCreate).toContain('$resourceIdString: String!');
+            expect(mutations.commentCreate).toContain('createIssue(input:');
+            expect(mutations.commentCreate).toContain('$projectId: ID!');
+            expect(mutations.commentCreate).toContain('$title: String!');
         });
 
-        it('should have commentArchive mutation', () => {
-            expect(mutations.commentArchive).toBeDefined();
-            expect(mutations.commentArchive).toContain('commentMutations');
-            expect(mutations.commentArchive).toContain('archive(input:');
-            expect(mutations.commentArchive).toContain('$archived: Boolean!');
+        it('should archive comments by setting the issue status', () => {
+            expect(mutations.commentSetStatus).toContain('updateIssue(input:');
+            expect(mutations.commentSetStatus).toContain('$status: IssueStatus!');
+        });
+    });
+
+    describe('Legacy comment mutations (fallback)', () => {
+        it('should keep the deprecated commentMutations API', () => {
+            expect(legacyMutations.commentCreate).toContain('commentMutations');
+            expect(legacyMutations.commentArchive).toContain('archive(input:');
+            expect(legacyMutations.commentArchive).toContain('$archived: Boolean!');
         });
     });
 
@@ -77,7 +82,7 @@ describe('GraphQL Mutations', () => {
                     'modelUpdate',
                     'versionCreate',
                     'commentCreate',
-                    'commentArchive',
+                    'commentSetStatus',
                 ])
             );
         });

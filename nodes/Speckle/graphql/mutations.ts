@@ -207,72 +207,83 @@ export const mutations = {
   `,
 
   // ============================================
-  // COMMENT MUTATIONS (new commentMutations API)
+  // COMMENT MUTATIONS (implemented on top of the Issues API;
+  // the legacy commentMutations API is deprecated)
   // ============================================
 
   commentCreate: `
-    mutation($projectId: String!, $content: JSONObject!, $resourceIdString: String!) {
-      commentMutations {
-        create(input: {
-          projectId: $projectId,
-          content: { doc: $content },
-          resourceIdString: $resourceIdString
-        }) {
-          id
-          rawText
-          authorId
-          createdAt
+    mutation($projectId: ID!, $title: String!, $description: JSONObject, $resourceIdString: String) {
+      projectMutations {
+        issues {
+          createIssue(input: {
+            projectId: $projectId,
+            title: $title,
+            description: $description,
+            resourceIdString: $resourceIdString
+          }) {
+            id
+            title
+            rawDescription
+            status
+            createdAt
+            author { id }
+          }
         }
       }
     }
   `,
 
   commentReply: `
-    mutation($projectId: String!, $threadId: String!, $content: JSONObject!) {
-      commentMutations {
-        reply(input: {
-          projectId: $projectId,
-          threadId: $threadId,
-          content: { doc: $content }
-        }) {
-          id
-          rawText
-          authorId
-          createdAt
+    mutation($projectId: ID!, $issueId: ID!, $description: JSONObject!) {
+      projectMutations {
+        issues {
+          createReply(input: { projectId: $projectId, issueId: $issueId, description: $description }) {
+            id
+            issueId
+            rawDescription
+            createdAt
+            author { id }
+          }
         }
       }
     }
   `,
 
-  commentArchive: `
-    mutation($projectId: String!, $commentId: String!, $archived: Boolean!) {
-      commentMutations {
-        archive(input: { projectId: $projectId, commentId: $commentId, archived: $archived })
+  commentSetStatus: `
+    mutation($projectId: ID!, $issueId: ID!, $status: IssueStatus!) {
+      projectMutations {
+        issues {
+          updateIssue(input: { projectId: $projectId, issueId: $issueId, status: $status }) {
+            id
+            status
+            updatedAt
+          }
+        }
       }
     }
   `,
 
   commentEdit: `
-    mutation($projectId: String!, $commentId: String!, $content: JSONObject!) {
-      commentMutations {
-        edit(input: {
-          projectId: $projectId,
-          commentId: $commentId,
-          content: { doc: $content }
-        }) {
-          id
-          rawText
-          authorId
-          updatedAt
+    mutation($projectId: ID!, $issueId: ID!, $description: JSONObject!) {
+      projectMutations {
+        issues {
+          updateIssue(input: { projectId: $projectId, issueId: $issueId, description: $description }) {
+            id
+            rawDescription
+            updatedAt
+            author { id }
+          }
         }
       }
     }
   `,
 
   commentMarkViewed: `
-    mutation($projectId: String!, $commentId: String!) {
-      commentMutations {
-        markViewed(input: { projectId: $projectId, commentId: $commentId })
+    mutation($projectId: ID!, $issueId: ID!) {
+      projectMutations {
+        issues {
+          markIssueViewed(input: { projectId: $projectId, issueId: $issueId })
+        }
       }
     }
   `,
@@ -295,12 +306,14 @@ export const mutations = {
   startFileImport: `
     mutation($projectId: String!, $modelId: String!, $fileId: String!, $etag: String!) {
       fileUploadMutations {
-        startFileImport(input: { projectId: $projectId, modelId: $modelId, fileId: $fileId, etag: $etag }) {
+        startFileIngestion(input: { projectId: $projectId, modelId: $modelId, fileId: $fileId, etag: $etag }) {
           id
-          fileName
-          convertedStatus
-          convertedMessage
-          uploadComplete
+          projectId
+          modelId
+          versionId
+          statusData {
+            ... on HasModelIngestionStatus { status }
+          }
         }
       }
     }
