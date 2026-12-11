@@ -12,10 +12,6 @@ import { SpeckleToolClient } from './api/toolClient';
 import { SpeckleCredentials } from '../Speckle/types';
 import { ParsedIntent, ParserContext, SpeckleNLPProcessor } from './helpers/SpeckleNLPProcessor';
 
-type SpeckleNodeDescription = INodeTypeDescription & {
-    usableAsTool: boolean;
-};
-
 // Define all available operations
 const AVAILABLE_OPERATIONS = [
     { name: 'Server Info', value: 'server_info', description: 'Get Speckle server details (version, company, admin)' },
@@ -436,7 +432,7 @@ Current context (from node settings): Project=${contextProjectId || 'none'}, Mod
 }
 
 export class SpeckleTool implements INodeType {
-    description: SpeckleNodeDescription = {
+    description: INodeTypeDescription = {
         displayName: 'Speckle Tool',
         name: 'speckleTool',
         icon: 'file:speckle.svg',
@@ -446,7 +442,7 @@ export class SpeckleTool implements INodeType {
         defaults: {
             name: 'Speckle Tool',
         },
-        usableAsTool: true,
+        // No usableAsTool: this node is already a tool (ai_tool output); the flag would add a duplicate "Speckle Tool Tool".
         codex: {
             categories: ['AI'],
             alias: ['speckle', 'bim', 'aec'],
