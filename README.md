@@ -4,7 +4,7 @@
 
 A native n8n integration for [Speckle](https://speckle.systems/) — the open-source data hub for AEC (Architecture, Engineering, Construction). Pull projects, models, and versions out of Speckle, and push versions, comments, properties, and files back in — both directions, one node, no scraper or API glue code.
 
-[n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/reference/license/) workflow automation platform. This package exposes Speckle's GraphQL API as a node with 10 resources covering projects, models, versions, objects, comments, webhooks, and more, including BIM-specific helpers for IFC/Revit/Tekla metadata extraction and model analytics — plus a **Speckle Trigger** node that starts workflows on Speckle project events.
+[n8n](https://n8n.io/) is a [fair-code licensed](https://docs.n8n.io/reference/license/) workflow automation platform. This package exposes Speckle's GraphQL API as a node with 10 resources covering projects, models, versions, objects, comments, webhooks, and more, including BIM-specific helpers for IFC/Revit/Tekla metadata extraction and model analytics — plus a **Speckle Trigger** node that starts workflows on Speckle project events and a **Speckle Tool** node for AI Agents.
 
 ```
 Speckle  ⇄  n8n workflow  ⇄  Anywhere
@@ -122,6 +122,17 @@ Setup:
 > There's no event for "a brand-new project was created" — Speckle webhooks are always attached to one already-existing project, so nothing can be listening before a project exists. There's no server-wide webhook to work around this.
 
 > The Automation and Workspace resources were removed — they depend on Speckle modules (Automate, Workspaces) that aren't enabled on every self-hosted server and returned server-side errors when tested against one. If your server has these modules enabled and you'd like them back, they can be re-added.
+
+## Speckle Tool (AI Agent)
+
+The **Speckle Tool** node lets an n8n **AI Agent** work with Speckle. It has no regular input or output: add an AI Agent node and connect Speckle Tool to its **Tool** input. It uses the same **Speckle API** credential as the other nodes.
+
+- The agent talks to it with natural language or JSON (`{ "method": "find_elements_by_type", "params": { "modelId": "Architecture", "typeFilter": "Wall" } }`), including batches (`{ "operations": [...] }`).
+- Around 50 operations: projects, workspaces, models, versions, comments, model analysis (summaries, anomalies, changes, insights), BIM element and property search.
+- Optionally pick a default **Project / Model / Version** in the node; the agent uses them when a request doesn't name one.
+- Safe by default: **Allow Write Operations** and **Allow Delete Operations** are off, and deletes additionally need `params.confirm = true` from the agent.
+- Responses are size-capped so a single tool call cannot flood the model's context window.
+- Set `SPECKLE_DEBUG=1` on the n8n process for debug logging.
 
 ## Upgrading from 1.x
 

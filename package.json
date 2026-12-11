@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-speckle",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "n8n node for interacting with Speckle - AEC data integration",
   "keywords": [
     "n8n-community-node-package",
@@ -41,7 +41,8 @@
     ],
     "nodes": [
       "dist/nodes/Speckle/Speckle.node.js",
-      "dist/nodes/Speckle/SpeckleTrigger.node.js"
+      "dist/nodes/Speckle/SpeckleTrigger.node.js",
+      "dist/nodes/SpeckleTool/SpeckleTool.node.js"
     ]
   },
   "devDependencies": {
@@ -60,8 +61,10 @@
     "n8n-workflow": ">=1.0.0"
   },
   "dependencies": {
+    "@langchain/core": "^1.1.13",
     "axios": "^1.12.0",
-    "xml2js": "^0.6.2"
+    "xml2js": "^0.6.2",
+    "zod": "^3.25.76"
   },
   "type": "commonjs",
   "bugs": {

@@ -11,6 +11,7 @@ import {
 import { queries } from './graphql/queries';
 import { mutations } from './graphql/mutations';
 import { legacyQueries, legacyMutations } from './graphql/legacy';
+import { buildTipTapDoc, issueTitle } from './utils/tiptap';
 import { SpeckleClient } from './api/client';
 import { SpeckleError } from './utils/errors';
 import { Resource, Operation, SpeckleCredentials } from './types';
@@ -5387,16 +5388,7 @@ export class Speckle implements INodeType {
 					case 'comment': {
 						const projectId = getId('projectId');
 
-						const buildTipTapDoc = (text: string) => ({
-							type: 'doc',
-							content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
-						});
-
 						// Comments are backed by Speckle Issues (the legacy comment API is deprecated).
-						const issueTitle = (text: string) => {
-							const firstLine = text.split('\n')[0].trim();
-							return (firstLine.length > 80 ? firstLine.slice(0, 77) + '...' : firstLine) || 'Comment';
-						};
 
 						if (operation === 'create') {
 							const text = this.getNodeParameter('commentText', i) as string;
