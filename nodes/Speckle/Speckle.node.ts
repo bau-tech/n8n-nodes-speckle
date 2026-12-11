@@ -848,8 +848,7 @@ export class Speckle implements INodeType {
 		},
 		inputs: ['main'],
 		outputs: ['main'],
-		// AI agents use the dedicated Speckle Tool node; the auto-generated per-operation tool variant is not offered.
-		usableAsTool: false,
+		// No usableAsTool: AI agents use the dedicated Speckle Tool node, not an auto-generated per-operation variant.
 		credentials: [
 			{
 				name: 'speckleApi',
