@@ -7,13 +7,15 @@ import {
     ILoadOptionsFunctions,
     INodePropertyOptions,
 } from 'n8n-workflow';
-import { DynamicTool } from '@langchain/core/tools';
+import { DynamicStructuredTool } from '@langchain/core/tools';
+import { z } from 'zod';
 import { SpeckleToolClient } from './api/toolClient';
 import { SpeckleCredentials } from '../Speckle/types';
 import { ParsedIntent, ParserContext, SpeckleNLPProcessor } from './helpers/SpeckleNLPProcessor';
+import { DELETE_OPERATIONS, OPERATION_SIGNATURES, WRITE_OPERATIONS, normalizeOperationName } from './operations';
 
 // Define all available operations
-const AVAILABLE_OPERATIONS = [
+export const AVAILABLE_OPERATIONS = [
     { name: 'Server Info', value: 'server_info', description: 'Get Speckle server details (version, company, admin)' },
     // Projects
     { name: 'Find Project', value: 'find_project', description: 'Find a project by name (Auto-Detect Project ID)' },
@@ -69,6 +71,13 @@ const AVAILABLE_OPERATIONS = [
     { name: 'Get Object Summary', value: 'get_object_summary', description: 'Get geometry summary statistics' },
     { name: 'Get Object Tree', value: 'get_object_tree', description: 'Navigate object hierarchy' },
 
+    // Quantities, quality and links
+    { name: 'Get Viewer Link', value: 'get_viewer_link', description: 'Link to a project, model or version in the Speckle web viewer' },
+    { name: 'Quantity Take-off', value: 'quantity_takeoff', description: 'Sum area, volume and length per category, level, family or type' },
+    { name: 'Model QA', value: 'model_qa', description: 'Check a model for missing names, categories, levels, properties and duplicate IDs' },
+    { name: 'Changes by Category', value: 'changes_by_category', description: 'Added, removed and modified elements per category between two versions' },
+    { name: 'Help', value: 'help', description: 'Parameters of every operation' },
+
     
     // Templates & Analysis
     { name: 'Plan Query', value: 'plan_query', description: 'Turn a natural language request into a suggested Speckle operation plan' },
@@ -77,23 +86,6 @@ const AVAILABLE_OPERATIONS = [
     { name: 'Project Health', value: 'analyze_project_health', description: 'Analyze project activity' },
     { name: 'Model Evolution', value: 'get_model_evolution', description: 'Track model changes over time' },
 ];
-
-const WRITE_OPERATIONS = new Set([
-    'create_project',
-    'update_project',
-    'create_workspace',
-    'create_model',
-    'update_model',
-    'update_version',
-    'create_comment',
-    'reply_comment',
-]);
-
-const DELETE_OPERATIONS = new Set([
-    'delete_project',
-    'delete_model',
-    'delete_version',
-]);
 
 function applyOperationSafety(operations: string[], allowWrites: boolean, allowDeletes: boolean): string[] {
     return operations.filter((operation) => {
@@ -233,9 +225,7 @@ function buildSmartToolOutput(
     method: string,
     params: Record<string, any>,
     data: any,
-    parser: SpeckleNLPProcessor,
     parseMeta?: Partial<ParsedIntent>,
-    clientContext: Record<string, any> = {},
 ) {
     const hasError = data && typeof data === 'object' && 'error' in data;
     const nestedData = data && typeof data === 'object' && 'data' in data ? data.data : data;
@@ -251,41 +241,48 @@ function buildSmartToolOutput(
 
     const { data: boundedData, truncationNote } = enforceResponseBudget(data);
 
+    const resolved = Object.fromEntries(
+        (['projectId', 'modelId', 'versionId', 'objectId'] as const)
+            .filter((key) => params[key])
+            .map((key) => [key, params[key]]),
+    );
+
+    // Only include fields that carry information: every token here is paid for on each tool call.
     return {
         ok: !hasError,
         operation: method,
         summary: truncationNote ? `${summary} ${truncationNote}` : summary,
-        confidence: parseMeta?.confidence ?? (hasError ? 0 : 1),
-        missingParams: parseMeta?.missingParams || [],
-        alternatives: parseMeta?.alternatives || [],
-        suggestedNextStep: parseMeta?.suggestedNextStep,
-        nextActions: Array.isArray(data?.nextActions) ? data.nextActions : parser.getSuggestions(),
-        resolved: {
-            projectId: params.projectId,
-            modelId: params.modelId,
-            versionId: params.versionId,
-            objectId: params.objectId,
-        },
-        context: clientContext,
+        ...(parseMeta?.confidence !== undefined && parseMeta.confidence < 1 && { confidence: parseMeta.confidence }),
+        ...(parseMeta?.missingParams?.length && { missingParams: parseMeta.missingParams }),
+        ...(parseMeta?.alternatives?.length && { alternatives: parseMeta.alternatives }),
+        ...(parseMeta?.suggestedNextStep && { suggestedNextStep: parseMeta.suggestedNextStep }),
+        ...(Array.isArray(data?.nextActions) && { nextActions: data.nextActions }),
+        ...(Object.keys(resolved).length > 0 && { resolved }),
         data: boundedData,
     };
 }
+
+type ToolArgs = {
+    method?: string;
+    params?: Record<string, any>;
+    operations?: Array<{ method: string; params?: Record<string, any> }>;
+    input?: string;
+};
 
 async function createSpeckleTool(
     ctx: ISupplyDataFunctions,
     allowedOperations: string[],
     itemIndex: number,
     enableNLP: boolean = true,
-): Promise<DynamicTool> {
+): Promise<DynamicStructuredTool> {
     const node = ctx.getNode();
-    logToDebug('createSpeckleTool called (DynamicTool)', { nodeName: node.name, allowedOps: allowedOperations });
-    
-    const operationsList = allowedOperations.join(', ');
-    
+    logToDebug('createSpeckleTool called', { nodeName: node.name, allowedOps: allowedOperations });
+
     // Get context from node settings
     const contextProjectId = ctx.getNodeParameter('projectId', itemIndex, '') as string;
     const contextModelId = ctx.getNodeParameter('modelId', itemIndex, '') as string;
     const contextVersionId = ctx.getNodeParameter('versionId', itemIndex, '') as string;
+    const dropdownContext = { projectId: contextProjectId, modelId: contextModelId, versionId: contextVersionId };
     const parser = new SpeckleNLPProcessor();
     const parserContext: ParserContext = {
         projectId: contextProjectId || undefined,
@@ -293,139 +290,125 @@ async function createSpeckleTool(
         versionId: contextVersionId || undefined,
     };
 
-    return new DynamicTool({
-        name: 'speckle',
-        description: `Interact with Speckle (AEC/BIM data platform).
+    // One client for the lifetime of the tool, so its object cache and remembered context
+    // work across the agent's consecutive calls.
+    const credentials = await ctx.getCredentials('speckleApi') as SpeckleCredentials;
+    const client = new SpeckleToolClient(ctx, credentials);
 
-FORMATS:
-- Single query: { "method": "...", "params": {...} }
-- Batch (multiple independent queries in one call): { "operations": [{ "method": "...", "params": {...} }, { "method": "...", "params": {...} }] }${enableNLP ? '\n- Natural language also works, e.g. "find all walls in the architecture model"' : ''}
+    // 'help' is read-only and always available.
+    const allowed = new Set([...allowedOperations, 'help']);
+    const signatures = [...allowed]
+        .filter((op) => op in OPERATION_SIGNATURES)
+        .map((op) => `- ${op}(${OPERATION_SIGNATURES[op]})`)
+        .join('\n');
 
-Available operations: ${operationsList}.
+    const description = `Interact with Speckle (AEC/BIM data platform).
+
+CALL FORMATS:
+- Single: { "method": "<operation>", "params": { ... } }
+- Batch (independent queries in one call): { "operations": [{ "method": "...", "params": { ... } }, ...] }${enableNLP ? '\n- Natural language: { "input": "find all walls in the architecture model" }' : ''}
+
+OPERATIONS (parameters; "?" = optional; call "help" for details):
+${signatures}
 
 RULES:
-- Prefer NAMES over IDs for project/model (e.g. "Office Tower") - they auto-resolve. Never ask the user for IDs.
-- If no project is given, the most recent one is used automatically; model names are searched globally across all projects.
-- Ground property requests: call detect_common_bim_properties before asking for fields like volume/area/level/category, and summarize_model/get_model_content before requesting details.
-- delete_project/delete_model/delete_version require params.confirm = true, otherwise you get back a preview of what would be deleted instead of it happening.
+- Pass NAMES for projectId/modelId when you have them (e.g. "Office Tower", "Architecture"); they resolve automatically. Never ask the user for IDs.
+- Reads without a project use the most recently updated one. Writes and deletes never guess: always name the project.
+- Ground property requests: call detect_common_bim_properties before asking for fields like volume/area/level, and summarize_model before requesting details.
+- For quantities use quantity_takeoff, for data quality model_qa, for what changed changes_by_category, and offer get_viewer_link so the user can open the model.
+- delete_* operations need params.confirm = true; without it you get a preview of what would be deleted.
 
 EXAMPLES:
-- "Get all walls from revit_v3" -> { "method": "find_elements_by_type", "params": { "modelId": "revit_v3", "typeFilter": "Wall" } }
-- "Summarize the architecture model" -> { "method": "summarize_model", "params": { "modelId": "Architecture" } }
-- Batch: { "operations": [{ "method": "summarize_model", "params": { "modelId": "Architecture" } }, { "method": "detect_anomalies", "params": { "modelId": "Architecture" } }] }
+- Walls of revit_v3: { "method": "find_elements_by_type", "params": { "modelId": "revit_v3", "typeFilter": "Wall" } }
+- Quantities per level: { "method": "quantity_takeoff", "params": { "modelId": "Architecture", "groupBy": "level" } }
+- Two at once: { "operations": [{ "method": "summarize_model", "params": { "modelId": "Architecture" } }, { "method": "model_qa", "params": { "modelId": "Architecture" } }] }
 
-Current context (from node settings): Project=${contextProjectId || 'none'}, Model=${contextModelId || 'none'}, Version=${contextVersionId || 'none'}.`,
-        func: async (input: string) => {
-            logToDebug('FUNC INVOKED (String)', { input });
-            
+Current context (from node settings): Project=${contextProjectId || 'none'}, Model=${contextModelId || 'none'}, Version=${contextVersionId || 'none'}.`;
+
+    const schema = z.object({
+        method: z.string().optional().describe('Operation name (see OPERATIONS)'),
+        params: z.record(z.any()).optional().describe('Parameters of the operation'),
+        operations: z
+            .array(z.object({ method: z.string(), params: z.record(z.any()).optional() }))
+            .optional()
+            .describe('Several independent operations to run in one call'),
+        ...(enableNLP && { input: z.string().optional().describe('Natural-language request, used when method is not given') }),
+    });
+
+    const respond = (value: unknown) => JSON.stringify(value);
+
+    return new DynamicStructuredTool({
+        name: 'speckle',
+        description,
+        schema,
+        func: async (args: ToolArgs) => {
+            logToDebug('Tool invoked', args);
             try {
-                // Get credentials
-                const credentials = await ctx.getCredentials('speckleApi') as SpeckleCredentials;
-                const client = new SpeckleToolClient(ctx, credentials);
-
-                // BATCH PATH: { "operations": [{ "method": "...", "params": {...} }, ...] }
-                // Lets the agent resolve multiple independent queries in a single tool
-                // call instead of paying a full LLM round trip per operation.
-                const cleanBatchInput = input.replace(/```json\n?|\n?```/g, '').trim();
-                let batchOperations: Array<{ method: string; params: Record<string, any> }> | null = null;
-                if (cleanBatchInput.startsWith('{')) {
-                    try {
-                        const parsedJson = JSON.parse(cleanBatchInput);
-                        if (Array.isArray(parsedJson.operations)) {
-                            batchOperations = parsedJson.operations
-                                .filter((op: any) => op && typeof op.method === 'string')
-                                .map((op: any) => ({
-                                    method: op.method,
-                                    params: op.params && typeof op.params === 'object' ? op.params : {},
-                                }));
-                        }
-                    } catch (e) {
-                        // Not valid JSON, or not a batch shape — fall through to single-operation parsing.
-                    }
-                }
-
-                if (batchOperations && batchOperations.length > 0) {
+                // BATCH
+                if (Array.isArray(args.operations) && args.operations.length > 0) {
                     const rejected: string[] = [];
-                    const runnable = batchOperations.filter((op) => {
-                        if (!allowedOperations.includes(op.method)) {
-                            rejected.push(op.method);
-                            return false;
-                        }
-                        return true;
-                    });
+                    const runnable = args.operations
+                        .filter((op) => op && typeof op.method === 'string')
+                        .map((op) => ({ method: normalizeOperationName(op.method), params: { ...(op.params || {}) } }))
+                        .filter((op) => {
+                            if (!allowed.has(op.method)) {
+                                rejected.push(op.method);
+                                return false;
+                            }
+                            return true;
+                        });
+                    runnable.forEach((op) => injectDropdownContext(op.params, dropdownContext));
 
-                    runnable.forEach((op) => injectDropdownContext(op.params, {
-                        projectId: contextProjectId,
-                        modelId: contextModelId,
-                        versionId: contextVersionId,
-                    }));
-
-                    logToDebug('Executing batch via FUNC', { count: runnable.length, methods: runnable.map((o) => o.method) });
-                    const batchResult = await client.batchQuery(runnable);
-
+                    const batch = await client.batchQuery(runnable);
                     const results = runnable.map((op, idx) => {
-                        parser.updateContext(op.method, op.params, batchResult.results?.[idx]);
-                        return buildSmartToolOutput(
-                            op.method,
-                            op.params,
-                            batchResult.results?.[idx],
-                            parser,
-                            undefined,
-                            client.getContextSnapshot(),
-                        );
+                        parser.updateContext(op.method, op.params, batch.results?.[idx]);
+                        return buildSmartToolOutput(op.method, op.params, batch.results?.[idx]);
                     });
 
-                    return JSON.stringify({
+                    return respond({
                         ok: true,
                         batch: true,
                         count: results.length,
-                        ...(rejected.length > 0 && { rejectedOperations: rejected }),
+                        ...(rejected.length > 0 && { rejectedOperations: rejected, allowedOperations: [...allowed] }),
                         results,
-                    }, null, 2);
+                    });
                 }
 
-                const parsed = parseInputString(input, enableNLP, parser, parserContext);
-                const method = parsed.method;
-                const params = parsed.params && typeof parsed.params === 'object' ? parsed.params : {};
+                // SINGLE: structured method, else natural language
+                let method = args.method ? normalizeOperationName(args.method) : '';
+                let params: Record<string, any> = args.params && typeof args.params === 'object' ? { ...args.params } : {};
+                let parsed: Partial<ParsedIntent> | undefined;
+
+                if (!method && typeof args.input === 'string' && args.input.trim()) {
+                    const result = parseInputString(args.input, enableNLP, parser, parserContext);
+                    if (result.method) {
+                        method = normalizeOperationName(result.method);
+                        params = result.params && typeof result.params === 'object' ? { ...result.params } : {};
+                        parsed = result;
+                    }
+                }
 
                 if (!method) {
-                    return JSON.stringify({
+                    return respond({
                         ok: false,
-                        summary: 'Could not parse command.',
-                        suggestedNextStep: 'Provide natural language with a Speckle intent or JSON: { "method": "...", "params": {} }',
-                        allowedOperations,
-                    }, null, 2);
+                        summary: 'No operation given.',
+                        suggestedNextStep: 'Provide { "method": "...", "params": {} } (call "help" for the list) or { "operations": [...] }.',
+                        allowedOperations: [...allowed],
+                    });
                 }
 
-                if (!allowedOperations.includes(method)) {
-                     return JSON.stringify({
-                        ok: false,
-                        operation: method,
-                        summary: `Operation "${method}" is not allowed.`,
-                        allowedOperations,
-                     }, null, 2);
+                if (!allowed.has(method)) {
+                    return respond({ ok: false, operation: method, summary: `Operation "${method}" is not allowed.`, allowedOperations: [...allowed] });
                 }
 
-                injectDropdownContext(params, { projectId: contextProjectId, modelId: contextModelId, versionId: contextVersionId });
-
-                // Execute via batchQuery
-                logToDebug(`Executing batchQuery via FUNC: ${method}`, params);
-                const result = await client.batchQuery([{ method, params: params || {} }]);
-                logToDebug('Execution Result', result);
-
-                // Update NLP context with successful operation
+                injectDropdownContext(params, dropdownContext);
+                const result = await client.batchQuery([{ method, params }]);
                 parser.updateContext(method, params, result);
-
-                return JSON.stringify(
-                    buildSmartToolOutput(method, params, result.results?.[0] || result, parser, parsed, client.getContextSnapshot()),
-                    null,
-                    2,
-                );
-
+                return respond(buildSmartToolOutput(method, params, result.results?.[0] || result, parsed));
             } catch (error) {
                 const errorMsg = error instanceof Error ? error.message : String(error);
                 logToDebug('Error executing Speckle operation', errorMsg);
-                return JSON.stringify({ ok: false, summary: `Error executing Speckle operation: ${errorMsg}` }, null, 2);
+                return respond({ ok: false, summary: `Error executing Speckle operation: ${errorMsg}` });
             }
         },
     });
@@ -645,7 +628,8 @@ export class SpeckleTool implements INodeType {
                     throw new Error('No "method" found in input. Input must generally be { method: "...", params: ... }');
                 }
 
-                if (!allowedOperations.includes(method)) {
+                method = normalizeOperationName(method);
+                if (!allowedOperations.includes(method) && method !== 'help') {
                      throw new Error(`Operation "${method}" is not allowed.`);
                 }
 
@@ -658,7 +642,7 @@ export class SpeckleTool implements INodeType {
                 parser.updateContext(method, params, result);
                 
                 returnData.push({
-                    json: buildSmartToolOutput(method, params, result.results?.[0] || result, parser, parsedMeta, client.getContextSnapshot())
+                    json: buildSmartToolOutput(method, params, result.results?.[0] || result, parsedMeta)
                 });
 
             } catch (error) {
@@ -673,7 +657,7 @@ export class SpeckleTool implements INodeType {
         return [returnData];
     }
 
-    async supplyData(this: ISupplyDataFunctions, itemIndex: number): Promise<{ response: DynamicTool }> {
+    async supplyData(this: ISupplyDataFunctions, itemIndex: number): Promise<{ response: DynamicStructuredTool }> {
         logToDebug('---------- SUPPLYDATA CALLED ----------', { itemIndex, nodeName: this.getNode().name });
         
         try {

@@ -1,0 +1,125 @@
+import { SpeckleTool } from '../../../nodes/SpeckleTool/SpeckleTool.node';
+
+type Call = { query: string; variables: any };
+
+/** Fake n8n supply-data context; `respond` answers each GraphQL request. */
+function makeContext(respond: (call: Call) => any, params: Record<string, any> = {}) {
+	const calls: Call[] = [];
+	const getCredentials = jest.fn(async () => ({ serverUrl: 'https://speckle.example', token: 't' }));
+	const ctx: any = {
+		getNode: () => ({ name: 'Speckle Tool', type: 'speckleTool', typeVersion: 1, position: [0, 0], parameters: {} }),
+		getNodeParameter: (name: string, _i: number, fallback: any) => (name in params ? params[name] : fallback),
+		getCredentials,
+		helpers: {
+			requestWithAuthentication: jest.fn(async (_cred: string, options: any) => {
+				const call = { query: options.body.query, variables: options.body.variables };
+				calls.push(call);
+				return respond(call);
+			}),
+		},
+	};
+	return { ctx, calls, getCredentials };
+}
+
+const callTool = async (tool: any, args: any) => JSON.parse(await tool.func(args));
+const supply = async (ctx: any) => (await new SpeckleTool().supplyData.call(ctx, 0)).response as any;
+
+describe('Speckle Tool (agent-facing behaviour)', () => {
+	it('exposes a structured tool listing operations with their parameters', async () => {
+		const { ctx } = makeContext(() => ({ data: {} }));
+		const tool = await supply(ctx);
+		expect(tool.name).toBe('speckle');
+		expect(tool.description).toContain('- quantity_takeoff(');
+		expect(tool.description).toContain('- get_viewer_link(');
+		expect(Object.keys(tool.schema.shape)).toEqual(expect.arrayContaining(['method', 'params', 'operations', 'input']));
+	});
+
+	it('hides write and delete operations by default but always offers help', async () => {
+		const { ctx } = makeContext(() => ({ data: {} }));
+		const tool = await supply(ctx);
+		expect(tool.description).not.toContain('- create_model(');
+		expect(tool.description).not.toContain('- delete_project(');
+		expect(tool.description).toContain('- help(');
+		const refused = await callTool(tool, { method: 'create_model', params: { projectId: 'p', name: 'x' } });
+		expect(refused).toMatchObject({ ok: false, summary: expect.stringContaining('not allowed') });
+	});
+
+	it('accepts aliases and answers help without any network call', async () => {
+		const { ctx, calls } = makeContext(() => ({ data: {} }));
+		const tool = await supply(ctx);
+		const help = await callTool(tool, { method: 'help', params: { operation: 'takeoff' } });
+		expect(help.ok).toBe(true);
+		expect(help.data.operations.quantity_takeoff).toContain('groupBy');
+		expect(calls).toHaveLength(0);
+	});
+
+	it('creates one client per tool: credentials are read once across calls', async () => {
+		const { ctx, getCredentials } = makeContext(() => ({ data: {} }));
+		const tool = await supply(ctx);
+		await callTool(tool, { method: 'help' });
+		await callTool(tool, { method: 'help' });
+		expect(getCredentials).toHaveBeenCalledTimes(1);
+	});
+
+	it('never guesses a project for a write', async () => {
+		const { ctx, calls } = makeContext(() => ({ data: { activeUser: { projects: { items: [{ id: 'recent', name: 'Recent' }] } } } }), {
+			allowWriteOperations: true,
+		});
+		const tool = await supply(ctx);
+		const result = await callTool(tool, { method: 'create_model', params: { name: 'New' } });
+		expect(result.ok).toBe(false);
+		expect(calls.some((c) => c.query.includes('modelMutations'))).toBe(false);
+		expect(calls.some((c) => c.query.includes('activeUser'))).toBe(false);
+	});
+
+	it('returns compact output without padding fields', async () => {
+		const { ctx } = makeContext(() => ({ data: { serverInfo: { name: 'S', version: '3' } } }));
+		const tool = await supply(ctx);
+		const out = await tool.func({ method: 'server_info' });
+		expect(out).not.toContain('\n');
+		const parsed = JSON.parse(out);
+		expect(parsed).not.toHaveProperty('nextActions');
+		expect(parsed).not.toHaveProperty('alternatives');
+		expect(parsed).not.toHaveProperty('context');
+	});
+
+	it('builds a viewer link from the credential server URL', async () => {
+		const { ctx } = makeContext(() => ({ data: {} }));
+		const tool = await supply(ctx);
+		const out = await callTool(tool, { method: 'viewer_link', params: { projectId: 'project1234', modelId: 'model12345', versionId: 'version123' } });
+		expect(out.data.url).toBe('https://speckle.example/projects/project1234/models/model12345@version123');
+	});
+
+	it('runs quantity_takeoff over the version elements', async () => {
+		const respond = (call: Call) => {
+			if (call.query.includes('version(id')) {
+				return { data: { project: { version: { id: 'version999', referencedObject: 'root', sourceApplication: 'Revit' } } } };
+			}
+			if (call.query.includes('children(')) {
+				return {
+					data: {
+						project: {
+							object: {
+								children: {
+									totalCount: 2,
+									cursor: null,
+									objects: [
+										{ data: { id: 'a', category: 'Walls', properties: { Area: 4 } } },
+										{ data: { id: 'b', category: 'Walls', properties: { Area: 6 } } },
+									],
+								},
+							},
+						},
+					},
+				};
+			}
+			return { data: {} };
+		};
+		const { ctx } = makeContext(respond);
+		const tool = await supply(ctx);
+		const out = await callTool(tool, { method: 'quantity_takeoff', params: { projectId: 'project1234', versionId: 'version999', measures: ['area'] } });
+		expect(out.ok).toBe(true);
+		expect(out.data.groups[0]).toMatchObject({ group: 'Walls', count: 2, totals: { area: { sum: 10 } } });
+		expect(out.data.partial).toBe(false);
+	});
+});

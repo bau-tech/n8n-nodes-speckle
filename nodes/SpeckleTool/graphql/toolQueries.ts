@@ -129,6 +129,7 @@ export const queries = {
               message
               createdAt
               referencedObject
+              sourceApplication
               authorUser { id name }
             }
           }

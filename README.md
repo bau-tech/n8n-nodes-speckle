@@ -128,9 +128,10 @@ Setup:
 The **Speckle Tool** node lets an n8n **AI Agent** work with Speckle. It has no regular input or output: add an AI Agent node and connect Speckle Tool to its **Tool** input. It uses the same **Speckle API** credential as the other nodes.
 
 - The agent talks to it with natural language or JSON (`{ "method": "find_elements_by_type", "params": { "modelId": "Architecture", "typeFilter": "Wall" } }`), including batches (`{ "operations": [...] }`).
-- Around 50 operations: projects, workspaces, models, versions, comments, model analysis (summaries, anomalies, changes, insights), BIM element and property search.
+- Around 55 operations: projects, workspaces, models, versions, comments, model analysis (summaries, anomalies, changes, insights) and BIM element and property search. Every operation's parameters are listed in the tool description, and the `help` operation returns them on request.
+- Built for BIM questions: `quantity_takeoff` (area, volume and length per category, level, family or type), `model_qa` (missing names, categories, levels, properties and duplicate IDs with a health score), `changes_by_category` (added, removed and modified elements per category between two versions) and `get_viewer_link` (a link to open the project, model or version in Speckle).
 - Optionally pick a default **Project / Model / Version** in the node; the agent uses them when a request doesn't name one.
-- Safe by default: **Allow Write Operations** and **Allow Delete Operations** are off, and deletes additionally need `params.confirm = true` from the agent.
+- Safe by default: **Allow Write Operations** and **Allow Delete Operations** are off, deletes additionally need `params.confirm = true` from the agent, and writes never fall back to a guessed project: the agent must name it.
 - Responses are size-capped so a single tool call cannot flood the model's context window.
 - Set `SPECKLE_DEBUG=1` on the n8n process for debug logging.
 

@@ -9,6 +9,9 @@ import { mutations as coreMutations } from '../../Speckle/graphql/mutations';
 import { legacyQueries, legacyMutations } from '../../Speckle/graphql/legacy';
 import { buildTipTapDoc, issueTitle } from '../../Speckle/utils/tiptap';
 import { queries, mutations } from '../graphql/toolQueries';
+import { isRealBIMElement } from '../../Speckle/metadataExtractor';
+import { OPERATION_SIGNATURES, describeOperations, isMutatingOperation, normalizeOperationName } from '../operations';
+import { GroupBy, Measure, buildViewerLink, changesByCategory, modelQa, quantityTakeoff } from '../helpers/ModelAnalytics';
 import { QueryTemplateSystem } from '../helpers/QueryTemplateSystem';
 import { WorkspaceManager } from '../helpers/WorkspaceManager';
 import { AdvancedHelpers } from '../helpers/AdvancedHelpers';
@@ -163,26 +166,6 @@ export class SpeckleToolClient {
         this.responseCache.delete(key);
       }
     }
-  }
-
-  private normalizeOperationName(method: string): string {
-    const normalized = (method || '').trim().toLowerCase();
-    const aliases: Record<string, string> = {
-      get_server_info: 'server_info',
-      summarise_model: 'summarize_model',
-      summarize_model: 'summarize_model',
-      find_elements: 'find_elements_by_type',
-      get_elements_by_type: 'find_elements_by_type',
-      get_elements_by_property: 'find_elements_by_property',
-      compare_latest: 'compare_latest_versions',
-      compare_latest_versions: 'compare_latest_versions',
-      project_activity_summary: 'analyze_project_health',
-      detect_common_bim_properties: 'detect_common_bim_properties',
-      plan: 'plan_query',
-      plan_query: 'plan_query',
-    };
-
-    return aliases[normalized] || normalized;
   }
 
   private applyContextMemory(params: Record<string, any> = {}): Record<string, any> {
@@ -2089,12 +2072,110 @@ export class SpeckleToolClient {
     };
   }
 
+  // ---- Analysis operations -------------------------------------------------------------
+
+  getViewerLink(projectId: string, modelId?: string, versionId?: string) {
+    return {
+      url: buildViewerLink(this.credentials.serverUrl, projectId, modelId, versionId),
+      scope: versionId ? 'version' : modelId ? 'model (latest version)' : 'project',
+    };
+  }
+
+  /** Resolves the version (explicit, or the model's latest) whose root object holds the elements. */
+  private async resolveVersion(projectId: string, modelId?: string, versionId?: string): Promise<any> {
+    if (versionId) {
+      const version = await this.getVersion(projectId, versionId);
+      if (!version) throw this.createError(`Version ${versionId} not found.`);
+      return version;
+    }
+    if (!modelId) throw this.createError('Missing required parameter: modelId (or versionId).');
+    const latest = await this.getLatestVersion(projectId, modelId);
+    if (!latest) throw this.createError(`No versions found for model ${modelId}.`);
+    return latest;
+  }
+
+  /** Pages through a version's elements (no geometry) and keeps the real BIM elements. */
+  private async collectElements(projectId: string, rootObjectId: string, maxElements: number): Promise<{ elements: any[]; truncated: boolean }> {
+    const elements: any[] = [];
+    let cursor: string | null = null;
+    let truncated = false;
+    do {
+      const page: { objects: any[]; cursor: string | null } = await this.transport.getObjectMetadata(projectId, rootObjectId, 500, cursor);
+      cursor = page.cursor;
+      const objects = page.objects ?? [];
+      for (let i = 0; i < objects.length; i++) {
+        if (!isRealBIMElement(objects[i])) continue;
+        if (elements.length >= maxElements) {
+          truncated = true; // more elements exist than we are allowed to read
+          break;
+        }
+        elements.push(objects[i]);
+      }
+      if (truncated) break;
+    } while (cursor);
+    return { elements, truncated };
+  }
+
+  private elementLimit(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 20000) : 5000;
+  }
+
+  private async quantityTakeoffOperation(params: Record<string, any>): Promise<any> {
+    if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+    const version = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
+    const { elements, truncated } = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
+    const result = quantityTakeoff(elements, {
+      groupBy: params.groupBy as GroupBy | undefined,
+      measures: Array.isArray(params.measures) ? (params.measures as Measure[]) : undefined,
+      sourceApplication: version.sourceApplication,
+    });
+    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...result };
+  }
+
+  private async modelQaOperation(params: Record<string, any>): Promise<any> {
+    if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+    const version = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
+    const { elements, truncated } = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
+    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...modelQa(elements) };
+  }
+
+  private async changesByCategoryOperation(params: Record<string, any>): Promise<any> {
+    if (!params.projectId || (!params.modelId && !params.versionId)) return { error: 'Missing required parameters: projectId and modelId' };
+    const current = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
+
+    let previous: any;
+    if (params.previousVersionId) {
+      previous = await this.getVersion(params.projectId, params.previousVersionId);
+    } else if (params.modelId) {
+      const versions = await this.getModelVersions(params.projectId, params.modelId, 50);
+      const index = versions.findIndex((v: any) => v.id === current.id);
+      previous = index >= 0 ? versions[index + 1] : versions[1];
+    }
+    if (!previous) return { error: 'There is no earlier version to compare against.' };
+
+    const limit = this.elementLimit(params.maxElements);
+    const [before, after] = await Promise.all([
+      this.collectElements(params.projectId, previous.referencedObject, limit),
+      this.collectElements(params.projectId, current.referencedObject, limit),
+    ]);
+    return {
+      from: { versionId: previous.id, message: previous.message, createdAt: previous.createdAt },
+      to: { versionId: current.id, message: current.message, createdAt: current.createdAt },
+      partial: before.truncated || after.truncated,
+      ...changesByCategory(before.elements, after.elements, current.sourceApplication),
+    };
+  }
+
   async batchQuery(operations: Array<{method: string, params: any}>): Promise<any> {
     const results = await Promise.all(
       operations.map(async (op) => {
         try {
-          const method = this.normalizeOperationName(op.method);
-          let params = this.applyContextMemory(op.params || {});
+          const method = normalizeOperationName(op.method);
+          // Writes and deletes must name their target explicitly: never fill it in from earlier
+          // calls or by guessing a project.
+          const mutating = isMutatingOperation(method);
+          let params = mutating ? { ...(op.params || {}) } : this.applyContextMemory(op.params || {});
           params = this.validateOperationInput(method, params);
 
           if (!params.projectId && params.modelId) {
@@ -2115,9 +2196,10 @@ export class SpeckleToolClient {
             'analyze_contents', 'get_model_content', 'get_model_elements', 'extract_properties',
             'find_elements_by_type', 'find_elements_by_property', 'summarize_model',
             'detect_common_bim_properties', 'project_dashboard', 'analyze_project_health',
+            'get_viewer_link', 'quantity_takeoff', 'model_qa', 'changes_by_category',
           ];
 
-          if (needsProject.includes(method) && !params.projectId && !params.query) {
+          if (!mutating && needsProject.includes(method) && !params.projectId && !params.query) {
             const recentProjects = await this.listProjects(5);
             if (recentProjects.length > 0) {
               params.projectId = recentProjects[0].id;
@@ -2152,6 +2234,17 @@ export class SpeckleToolClient {
           }
 
           switch (method) {
+            case 'help':
+              return { operations: describeOperations(Object.keys(OPERATION_SIGNATURES), params.operation), note: 'projectId/modelId accept names or ids; "?" marks optional parameters.' };
+            case 'get_viewer_link':
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return this.getViewerLink(params.projectId, params.modelId, params.versionId);
+            case 'quantity_takeoff':
+              return await this.quantityTakeoffOperation(params);
+            case 'model_qa':
+              return await this.modelQaOperation(params);
+            case 'changes_by_category':
+              return await this.changesByCategoryOperation(params);
             case 'plan_query':
               return this.planQuery(params.query, this.getContextSnapshot());
             case 'find_project':
@@ -2372,12 +2465,7 @@ export class SpeckleToolClient {
               return await this.getPredictiveSuggestions(params.recentOperations, params.context);
           }
 
-          const dynamicMethod = (this as unknown as Record<string, (...args: any[]) => any>)[method];
-          if (typeof dynamicMethod === 'function') {
-            return await dynamicMethod.apply(this, Object.values(params));
-          }
-
-          return { error: `Method not found or mapped: ${method}` };
+          return { error: `Unknown operation "${method}". Call help for the list of operations.` };
         } catch (e) {
           return { error: e instanceof Error ? e.message : String(e) };
         }
