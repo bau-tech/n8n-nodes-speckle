@@ -460,3 +460,21 @@ export function buildInsights(takeoff: TakeoffResult, qa: QaResult, anomalies: A
 
     return { insights, recommendations };
 }
+
+/**
+ * Keeps elements whose category matches a free-text filter such as "walls" or "Structural Columns".
+ * Matches the normalized category (Walls, Floors, ...) and the raw category/family/type text.
+ */
+export function filterByCategory(elements: any[], filter: string | undefined, sourceApplication?: string): any[] {
+    const needle = (filter ?? '').trim().toLowerCase();
+    if (!needle) return elements;
+    const stem = needle.replace(/(es|s)$/, '');
+    const raw = (el: any) =>
+        [el?.category, el?.properties?.category, el?.properties?.ifcType, el?.family, el?.type]
+            .filter((value) => typeof value === 'string')
+            .join(' ')
+            .toLowerCase();
+    return elements.filter(
+        (el) => normalizeElementCategory(el, sourceApplication).toLowerCase().includes(stem) || raw(el).includes(stem),
+    );
+}

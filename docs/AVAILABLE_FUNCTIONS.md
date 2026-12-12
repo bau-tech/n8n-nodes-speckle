@@ -201,3 +201,71 @@ Several gaps previously flagged in this doc have since been closed: a dedicated 
 1. **Re-add Automate / Workspace resources, opt-in.** The README notes these were removed because they error on servers without those modules enabled. Since that's already known and scoped, re-adding them behind their own resource (so they simply don't appear/error unless selected) would restore functionality for servers that do have Automate/Workspaces on, without regressing the common case.
 
 If this is worth pursuing, happy to scope and implement it.
+
+---
+
+## Speckle Tool (AI Agent node)
+
+The **Speckle Tool** node is an AI-agent tool: connect it to the *Tool* input of an AI Agent. The agent calls one tool named `speckle` with `{ "method": "<operation>", "params": { ... } }`, or several at once with `{ "operations": [ ... ] }`. `projectId` and `modelId` accept names or ids. `?` marks an optional parameter. Operations marked **write** need *Allow Write Operations*; **delete** operations need *Allow Delete Operations* and `confirm: true`. `help` is always available.
+
+| Operation | Parameters | Access | Description |
+|---|---|---|---|
+| `server_info` |  | read | Get Speckle server details (version, company, admin) |
+| `find_project` | `query` | read | Find a project by name (Auto-Detect Project ID) |
+| `list_projects` | `limit?` | read | List all accessible Speckle projects |
+| `get_project` | `projectId, modelLimit?` | read | Get project details (models, versions, team) |
+| `create_project` | `name, description?, visibility?` | write | Create a new project |
+| `update_project` | `projectId, name?, description?, visibility?` | write | Update project details (name/description/visibility) |
+| `delete_project` | `projectId, confirm` | delete | Delete a project permanently |
+| `list_workspaces` | `limit?` | read | List all workspaces |
+| `get_workspace` | `workspaceId` | read | Get workspace details |
+| `create_workspace` | `name, description?` | write | Create new workspace |
+| `list_workspace_members` | `workspaceId, limit?` | read | List workspace team members |
+| `list_workspace_projects` | `workspaceId, limit?, search?` | read | List projects in workspace |
+| `get_workspace_activity` | `workspaceId, days?` | read | Get workspace activity metrics |
+| `find_model` | `query, includeLatestVersion?` | read | Find a model by name (e.g. "NG20"). Searches globally across all projects. |
+| `list_models` | `projectId, limit?` | read | List models in a project |
+| `create_model` | `projectId, name` | write | Create a new model |
+| `update_model` | `projectId, modelId, name?, description?` | write | Update model details (name/description) |
+| `list_versions` | `projectId, modelId, limit?` | read | List versions of a model |
+| `get_version` | `projectId, versionId` | read | Get version details |
+| `update_version` | `projectId, modelId, versionId, message` | write | Update version message |
+| `delete_model` | `projectId, modelId, confirm` | delete | Delete a model |
+| `delete_version` | `projectId, modelId, versionId, confirm` | delete | Delete a specific version |
+| `compare_versions` | `projectId, modelId, versionId1, versionId2` | read | Compare two versions and show differences |
+| `compare_latest_versions` | `projectId, modelId` | read | Automatically compare the latest two versions of a model |
+| `summarize_model` | `projectId?, modelId` | read | AI-ready model summary with latest version context and top element types |
+| `analyze_model_data` | `projectId?, modelId, versionId?, typeFilter?, includeHistorical?, maxElements?` | read | Comprehensive automated analysis with insights, anomalies, and recommendations |
+| `detect_anomalies` | `projectId?, modelId, versionId?, typeFilter?, maxElements?` | read | Identify unusual geometry, property values, or data patterns |
+| `detect_changes` | `projectId?, modelId, versionId?, previousVersionId?` | read | Compare model versions and highlight significant changes |
+| `generate_insights` | `projectId?, modelId, versionId?, typeFilter?, maxElements?` | read | Extract key insights and patterns from model data |
+| `predictive_suggestions` | `recentOperations?, context?` | read | AI-powered recommendations for next analysis steps |
+| `project_comments` | `projectId, limit?` | read | List comments for a project |
+| `create_comment` | `input{projectId, text, resourceIdString?}` | write | Create a comment (requires input object) |
+| `reply_comment` | `input{projectId, commentId, text}` | write | Reply to a comment (requires input object) |
+| `resolve_comment` | `projectId, commentId, resolved? (default true)` | write | Mark a comment/issue resolved (or reopen it) |
+| `edit_comment` | `projectId, commentId, text` | write | Edit the text of a comment/issue |
+| `project_team` | `projectId` | read | Members, roles and pending invites of a project |
+| `project_activity` | `projectId, days?, limit?` | read | Recent versions across all models, with who and when |
+| `analyze_contents` | `projectId?, modelId` | read | Deep statistical analysis of model/object contents. Accepts modelId (e.g. "ng20") or objectId. |
+| `get_model_content` | `projectId, modelId` | read | Get simplified content list. Accepts Names OR IDs (e.g. Project: "Office", Model: "Arch") |
+| `get_model_elements` | `projectId?, modelId, typeFilter?, limit?` | read | Get list of elements (e.g. Walls) from a model. GLOBAL SEARCH ENABLED. |
+| `extract_properties` | `projectId?, modelId, typeFilter?, propertyPaths?, filters?, limit?` | read | Extract grounded property values from typed objects (e.g. volume, level, area) |
+| `find_elements_by_type` | `projectId?, modelId, typeFilter, limit?` | read | Find BIM elements like walls, rooms, doors, beams or columns |
+| `find_elements_by_property` | `projectId?, modelId, propertyPath, value, operator?, typeFilter?, limit?` | read | Find elements by a specific property value such as level, category or height |
+| `detect_common_bim_properties` | `projectId?, modelId, typeFilter?` | read | Discover the most common available BIM properties before extracting them |
+| `get_object_metadata` | `projectId, objectId` | read | Get object metadata (fast, no geometry) |
+| `get_object_summary` | `projectId, objectId` | read | Get geometry summary statistics |
+| `get_object_tree` | `projectId, objectId, depth?` | read | Navigate object hierarchy |
+| `get_viewer_link` | `projectId, modelId?, versionId?` | read | Link to a project, model or version in the Speckle web viewer |
+| `quantity_takeoff` | `projectId?, modelId, versionId?, typeFilter?, groupBy?(category\|level\|family\|type), measures?(area\|volume\|length), maxElements?` | read | Sum area, volume and length per category, level, family or type |
+| `model_qa` | `projectId?, modelId, versionId?, typeFilter?, maxElements?` | read | Check a model for missing names, categories, levels, properties and duplicate IDs |
+| `changes_by_category` | `projectId?, modelId, versionId?, previousVersionId?, maxElements?` | read | Added, removed and modified elements per category between two versions |
+| `help` | `operation?` | read | Parameters of every operation |
+| `plan_query` | `query` | read | Turn a natural language request into a suggested Speckle operation plan |
+| `project_dashboard` | `projectId` | read | Full project overview template |
+| `user_overview` |  | read | User profile and workspaces |
+| `analyze_project_health` | `projectId` | read | Analyze project activity |
+| `get_model_evolution` | `projectId, modelId` | read | Track model changes over time |
+
+Aliases such as `takeoff`, `qa`, `team`, `activity` and `viewer_link` are accepted for the matching operations.

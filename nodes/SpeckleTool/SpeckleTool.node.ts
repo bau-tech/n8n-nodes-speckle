@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { SpeckleToolClient } from './api/toolClient';
 import { SpeckleCredentials } from '../Speckle/types';
 import { ParsedIntent, ParserContext, SpeckleNLPProcessor } from './helpers/SpeckleNLPProcessor';
-import { DELETE_OPERATIONS, OPERATION_SIGNATURES, WRITE_OPERATIONS, normalizeOperationName } from './operations';
+import { DELETE_OPERATIONS, OPERATION_SIGNATURES, WRITE_OPERATIONS, normalizeOperationName, suggestOperations } from './operations';
 
 // Define all available operations
 export const AVAILABLE_OPERATIONS = [
@@ -260,6 +260,8 @@ function buildSmartToolOutput(
         ...(parseMeta?.missingParams?.length && { missingParams: parseMeta.missingParams }),
         ...(parseMeta?.alternatives?.length && { alternatives: parseMeta.alternatives }),
         ...(parseMeta?.suggestedNextStep && { suggestedNextStep: parseMeta.suggestedNextStep }),
+        // On a failed call, show the expected parameters so the agent can correct itself.
+        ...(hasError && method in OPERATION_SIGNATURES && { usage: `${method}(${OPERATION_SIGNATURES[method]})` }),
         ...(Array.isArray(data?.nextActions) && { nextActions: data.nextActions }),
         ...(Object.keys(resolved).length > 0 && { resolved }),
         data: boundedData,
@@ -402,7 +404,8 @@ Current context (from node settings): Project=${contextProjectId || 'none'}, Mod
                 }
 
                 if (!allowed.has(method)) {
-                    return respond({ ok: false, operation: method, summary: `Operation "${method}" is not allowed.`, allowedOperations: [...allowed] });
+                    const similar = suggestOperations(method, [...allowed]);
+                    return respond({ ok: false, operation: method, summary: `Operation "${method}" is not allowed or does not exist.`, ...(similar.length > 0 && { didYouMean: similar }), allowedOperations: [...allowed] });
                 }
 
                 injectDropdownContext(params, dropdownContext);

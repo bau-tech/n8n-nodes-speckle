@@ -10,8 +10,8 @@ import { legacyQueries, legacyMutations } from '../../Speckle/graphql/legacy';
 import { buildTipTapDoc, issueTitle } from '../../Speckle/utils/tiptap';
 import { queries, mutations } from '../graphql/toolQueries';
 import { isRealBIMElement } from '../../Speckle/metadataExtractor';
-import { OPERATION_SIGNATURES, describeOperations, isMutatingOperation, normalizeOperationName } from '../operations';
-import { GroupBy, Measure, buildInsights, buildViewerLink, changesByCategory, detectQuantityAnomalies, modelQa, quantityTakeoff } from '../helpers/ModelAnalytics';
+import { OPERATION_SIGNATURES, describeOperations, isMutatingOperation, normalizeOperationName, suggestOperations } from '../operations';
+import { GroupBy, Measure, buildInsights, buildViewerLink, changesByCategory, detectQuantityAnomalies, filterByCategory, modelQa, quantityTakeoff } from '../helpers/ModelAnalytics';
 import { QueryTemplateSystem } from '../helpers/QueryTemplateSystem';
 import { WorkspaceManager } from '../helpers/WorkspaceManager';
 import { AdvancedHelpers } from '../helpers/AdvancedHelpers';
@@ -1878,7 +1878,7 @@ export class SpeckleToolClient {
    */
   /** Full analysis: overview, quantities, data health, anomalies and plain-language findings. */
   async analyzeModelData(params: Record<string, any>): Promise<any> {
-    const { version, elements, truncated } = await this.loadModelElements(params);
+    const { version, elements, truncated, filter } = await this.loadModelElements(params);
     const takeoff = quantityTakeoff(elements, { groupBy: 'category', sourceApplication: version.sourceApplication });
     const qa = modelQa(elements);
     const anomalies = detectQuantityAnomalies(elements, version.sourceApplication);
@@ -1888,6 +1888,7 @@ export class SpeckleToolClient {
       versionId: version.id,
       sourceApplication: version.sourceApplication,
       partial: truncated,
+      ...(filter && { filter }),
       elementsAnalyzed: elements.length,
       insights,
       recommendations,
@@ -1904,13 +1905,14 @@ export class SpeckleToolClient {
 
   /** Data-quality problems and unusual quantities, with sample element ids to inspect. */
   async detectAnomalies(params: Record<string, any>): Promise<any> {
-    const { version, elements, truncated } = await this.loadModelElements(params);
+    const { version, elements, truncated, filter } = await this.loadModelElements(params);
     const qa = modelQa(elements);
     const quantity = detectQuantityAnomalies(elements, version.sourceApplication);
     const dataIssues = qa.checks.filter((c) => c.count > 0);
     return {
       versionId: version.id,
       partial: truncated,
+      ...(filter && { filter }),
       elementsAnalyzed: elements.length,
       healthScore: qa.healthScore,
       dataIssues,
@@ -1931,7 +1933,7 @@ export class SpeckleToolClient {
   }
 
   async generateInsights(params: Record<string, any>): Promise<any> {
-    const { version, elements, truncated } = await this.loadModelElements(params);
+    const { version, elements, truncated, filter } = await this.loadModelElements(params);
     const takeoff = quantityTakeoff(elements, { groupBy: 'category', sourceApplication: version.sourceApplication });
     const qa = modelQa(elements);
     const anomalies = detectQuantityAnomalies(elements, version.sourceApplication);
@@ -1939,6 +1941,7 @@ export class SpeckleToolClient {
     return {
       versionId: version.id,
       partial: truncated,
+      ...(filter && { filter }),
       insights,
       recommendations,
       keyMetrics: { totalElements: elements.length, categories: takeoff.groups.length, healthScore: qa.healthScore, anomalies: anomalies.length },
@@ -2085,27 +2088,30 @@ export class SpeckleToolClient {
   }
 
   /** Resolves the version and loads its elements (cached, so QA after a take-off costs nothing). */
-  private async loadModelElements(params: Record<string, any>): Promise<{ version: any; elements: any[]; truncated: boolean }> {
+  private async loadModelElements(params: Record<string, any>): Promise<{ version: any; elements: any[]; truncated: boolean; filter?: { typeFilter: string; matched: number; of: number } }> {
     const version = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
-    const { elements, truncated } = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
-    return { version, elements, truncated };
+    const loaded = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
+    if (typeof params.typeFilter !== 'string' || !params.typeFilter.trim()) return { version, ...loaded };
+
+    const elements = filterByCategory(loaded.elements, params.typeFilter, version.sourceApplication);
+    return { version, elements, truncated: loaded.truncated, filter: { typeFilter: params.typeFilter, matched: elements.length, of: loaded.elements.length } };
   }
 
   private async quantityTakeoffOperation(params: Record<string, any>): Promise<any> {
     if (!params.projectId) return { error: 'Missing required parameter: projectId' };
-    const { version, elements, truncated } = await this.loadModelElements(params);
+    const { version, elements, truncated, filter } = await this.loadModelElements(params);
     const result = quantityTakeoff(elements, {
       groupBy: params.groupBy as GroupBy | undefined,
       measures: Array.isArray(params.measures) ? (params.measures as Measure[]) : undefined,
       sourceApplication: version.sourceApplication,
     });
-    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...result };
+    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...(filter && { filter }), ...result };
   }
 
   private async modelQaOperation(params: Record<string, any>): Promise<any> {
     if (!params.projectId) return { error: 'Missing required parameter: projectId' };
-    const { version, elements, truncated } = await this.loadModelElements(params);
-    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...modelQa(elements) };
+    const { version, elements, truncated, filter } = await this.loadModelElements(params);
+    return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...(filter && { filter }), ...modelQa(elements) };
   }
 
   private async changesByCategoryOperation(params: Record<string, any>): Promise<any> {
@@ -2446,7 +2452,8 @@ export class SpeckleToolClient {
               return await this.getPredictiveSuggestions(params.recentOperations, params.context);
           }
 
-          return { error: `Unknown operation "${method}". Call help for the list of operations.` };
+          const similar = suggestOperations(method, Object.keys(OPERATION_SIGNATURES));
+          return { error: `Unknown operation "${method}".${similar.length ? ` Did you mean: ${similar.join(', ')}?` : ''} Call help for the list of operations.` };
         } catch (e) {
           return { error: e instanceof Error ? e.message : String(e) };
         }

@@ -247,4 +247,39 @@ describe('Speckle Tool (agent-facing behaviour)', () => {
 			expect(out.data.totals).toMatchObject({ added: 1, modified: 1, removed: 0 });
 		});
 	});
+
+	describe('agent self-correction and filtering', () => {
+		it('lists close operation names when the method is wrong', async () => {
+			const { ctx } = makeContext(() => ({ data: {} }));
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'quantity_takeof', params: {} });
+			expect(out.ok).toBe(false);
+			expect(out.didYouMean).toContain('quantity_takeoff');
+		});
+
+		it('shows the expected parameters when a call fails', async () => {
+			const { ctx } = makeContext(() => ({ data: {} }));
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'get_viewer_link', params: {} });
+			expect(out.ok).toBe(false);
+			expect(out.usage).toBe('get_viewer_link(projectId, modelId?, versionId?)');
+		});
+
+		it('restricts quantity_takeoff to a category with typeFilter', async () => {
+			const respond = (call: Call) => {
+				if (call.query.includes('version(id')) return { data: { project: { version: { id: 'version999', referencedObject: 'root', sourceApplication: 'Revit' } } } };
+				return { data: { project: { object: { children: { totalCount: 3, cursor: null, objects: [
+					{ data: { id: 'a', category: 'Walls', properties: { Area: 4 } } },
+					{ data: { id: 'b', category: 'Doors', properties: { Area: 2 } } },
+					{ data: { id: 'c', category: 'Walls', properties: { Area: 6 } } },
+				] } } } } };
+			};
+			const { ctx } = makeContext(respond);
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'quantity_takeoff', params: { projectId: 'project1234', versionId: 'version999', typeFilter: 'walls', measures: ['area'] } });
+			expect(out.data.filter).toEqual({ typeFilter: 'walls', matched: 2, of: 3 });
+			expect(out.data.groups).toHaveLength(1);
+			expect(out.data.groups[0].totals.area.sum).toBe(10);
+		});
+	});
 });

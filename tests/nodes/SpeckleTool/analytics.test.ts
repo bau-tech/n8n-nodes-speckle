@@ -165,3 +165,30 @@ describe('next-step suggestions', () => {
 		expect(analyzer.generateSuggestions([{ method: 'summarize_model' }, { method: 'list_versions' }, { method: 'find_elements_by_type' }], { modelId: 'm' }).length).toBeLessThanOrEqual(3);
 	});
 });
+
+import { filterByCategory } from '../../../nodes/SpeckleTool/helpers/ModelAnalytics';
+import { suggestOperations } from '../../../nodes/SpeckleTool/operations';
+
+describe('filterByCategory', () => {
+	const elements = [wall('1'), { id: '2', category: 'Doors' }, { id: '3', category: 'Structural Columns' }, { id: '4', properties: { ifcType: 'IfcWall' } }];
+	it('matches plural and singular category words', () => {
+		expect(filterByCategory(elements, 'walls').map((e) => e.id)).toEqual(['1', '4']);
+		expect(filterByCategory(elements, 'Door').map((e) => e.id)).toEqual(['2']);
+		expect(filterByCategory(elements, 'columns').map((e) => e.id)).toEqual(['3']);
+	});
+	it('returns everything for an empty filter', () => {
+		expect(filterByCategory(elements, '  ')).toHaveLength(4);
+	});
+});
+
+describe('suggestOperations', () => {
+	const all = Object.keys(OPERATION_SIGNATURES);
+	it('finds close names for typos and partial names', () => {
+		expect(suggestOperations('quantity_takeof', all)[0]).toBe('quantity_takeoff');
+		expect(suggestOperations('summarize', all)).toContain('summarize_model');
+		expect(suggestOperations('list_project', all)).toContain('list_projects');
+	});
+	it('suggests nothing for unrelated input', () => {
+		expect(suggestOperations('zzzzzzzzzzzz', all)).toEqual([]);
+	});
+});

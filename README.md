@@ -134,6 +134,7 @@ The **Speckle Tool** node lets an n8n **AI Agent** work with Speckle. It has no 
 - Safe by default: **Allow Write Operations** and **Allow Delete Operations** are off, deletes additionally need `params.confirm = true` from the agent, and writes never fall back to a guessed project: the agent must name it.
 - Responses are size-capped so a single tool call cannot flood the model's context window.
 - Set `SPECKLE_DEBUG=1` on the n8n process for debug logging.
+- Example: `workflows/speckle-version-review-agent.json` runs the agent on every new version, summarizes what changed and the data health, and posts the summary as a comment. Import it, choose your credentials and pick the project in the trigger. (Adjust the chat model to the one you use.)
 
 ## Upgrading from 1.x
 

@@ -80,10 +80,10 @@ export const OPERATION_SIGNATURES: Record<string, string> = {
     compare_versions: 'projectId, modelId, versionId1, versionId2',
     compare_latest_versions: 'projectId, modelId',
     summarize_model: 'projectId?, modelId',
-    analyze_model_data: 'projectId?, modelId, versionId?, includeHistorical?, maxElements?',
-    detect_anomalies: 'projectId?, modelId, versionId?, maxElements?',
+    analyze_model_data: 'projectId?, modelId, versionId?, typeFilter?, includeHistorical?, maxElements?',
+    detect_anomalies: 'projectId?, modelId, versionId?, typeFilter?, maxElements?',
     detect_changes: 'projectId?, modelId, versionId?, previousVersionId?',
-    generate_insights: 'projectId?, modelId, versionId?, maxElements?',
+    generate_insights: 'projectId?, modelId, versionId?, typeFilter?, maxElements?',
     predictive_suggestions: 'recentOperations?, context?',
     project_comments: 'projectId, limit?',
     create_comment: 'input{projectId, text, resourceIdString?}',
@@ -103,8 +103,8 @@ export const OPERATION_SIGNATURES: Record<string, string> = {
     get_object_summary: 'projectId, objectId',
     get_object_tree: 'projectId, objectId, depth?',
     get_viewer_link: 'projectId, modelId?, versionId?',
-    quantity_takeoff: 'projectId?, modelId, versionId?, groupBy?(category|level|family|type), measures?(area|volume|length), maxElements?',
-    model_qa: 'projectId?, modelId, versionId?, maxElements?',
+    quantity_takeoff: 'projectId?, modelId, versionId?, typeFilter?, groupBy?(category|level|family|type), measures?(area|volume|length), maxElements?',
+    model_qa: 'projectId?, modelId, versionId?, typeFilter?, maxElements?',
     changes_by_category: 'projectId?, modelId, versionId?, previousVersionId?, maxElements?',
     plan_query: 'query',
     project_dashboard: 'projectId',
@@ -123,4 +123,33 @@ export function describeOperations(operations: string[], only?: string): Record<
     return Object.fromEntries(
         operations.filter((op) => op in OPERATION_SIGNATURES).map((op) => [op, `${op}(${OPERATION_SIGNATURES[op]})`]),
     );
+}
+
+const editDistance = (a: string, b: string): number => {
+    const row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+        let previous = row[0];
+        row[0] = i;
+        for (let j = 1; j <= b.length; j++) {
+            const current = row[j];
+            row[j] = Math.min(row[j] + 1, row[j - 1] + 1, previous + (a[i - 1] === b[j - 1] ? 0 : 1));
+            previous = current;
+        }
+    }
+    return row[b.length];
+};
+
+/** Closest operation names to a mistyped or unknown one, for "did you mean" hints. */
+export function suggestOperations(name: string, candidates: string[], max = 3): string[] {
+    const needle = normalizeOperationName(name);
+    if (!needle) return [];
+    return candidates
+        .map((candidate) => ({
+            candidate,
+            score: candidate.includes(needle) || needle.includes(candidate) ? 0 : editDistance(needle, candidate),
+        }))
+        .filter((entry) => entry.score <= Math.max(3, Math.floor(needle.length / 3)))
+        .sort((a, b) => a.score - b.score || a.candidate.localeCompare(b.candidate))
+        .slice(0, max)
+        .map((entry) => entry.candidate);
 }

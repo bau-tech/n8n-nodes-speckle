@@ -1,0 +1,114 @@
+{
+  "name": "Speckle Version Review Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_create"
+        ]
+      },
+      "id": "trigger",
+      "name": "Speckle Trigger",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "speckle-version-review"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=A new version was just published in Speckle. The raw webhook payload is:\n{{ JSON.stringify($json) }}",
+        "options": {
+          "systemMessage": "You review newly published Speckle model versions.\n1. From the payload, find the project, model and version (ids or names).\n2. Run changes_by_category and model_qa for that model (use one batch call).\n3. Write a 3-4 line summary: what changed (by category), the data health score and any QA issue above 5%.\n4. Post it with create_comment (input: projectId, text, resourceIdString = the model id).\n5. Reply with the comment text you posted.\nNever delete anything. If the payload does not identify a model, say so and stop."
+        }
+      },
+      "id": "agent",
+      "name": "AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2,
+      "position": [
+        300,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {}
+      },
+      "id": "model",
+      "name": "Groq Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        160,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "enableAllOperations": true,
+        "enableNLP": false,
+        "allowWriteOperations": true,
+        "allowDeleteOperations": false,
+        "projectId": "",
+        "modelId": "",
+        "versionId": ""
+      },
+      "id": "tool",
+      "name": "Speckle Tool",
+      "type": "n8n-nodes-speckle.speckleTool",
+      "typeVersion": 1,
+      "position": [
+        440,
+        440
+      ]
+    }
+  ],
+  "connections": {
+    "Speckle Trigger": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Groq Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Speckle Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
