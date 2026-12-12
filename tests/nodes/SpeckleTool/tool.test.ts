@@ -122,4 +122,81 @@ describe('Speckle Tool (agent-facing behaviour)', () => {
 		expect(out.data.groups[0]).toMatchObject({ group: 'Walls', count: 2, totals: { area: { sum: 10 } } });
 		expect(out.data.partial).toBe(false);
 	});
+
+	describe('team, activity and comment management', () => {
+		const PROJECT = 'project1234';
+
+		it('summarizes the project team', async () => {
+			const { ctx } = makeContext(() => ({
+				data: {
+					project: {
+						id: PROJECT, name: 'Tower', role: 'stream:owner',
+						team: [{ id: 'u1', role: 'stream:owner', user: { id: 'u1', name: 'Ada', company: 'ACME' } }, { id: 'u2', role: 'stream:reviewer', user: { id: 'u2', name: 'Bob', company: null } }],
+						invitedTeam: [{ id: 'i1', title: 'carol@example.com', inviteId: 'inv1', user: null }],
+					},
+				},
+			}));
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'team', params: { projectId: PROJECT } });
+			expect(out.data).toMatchObject({ project: 'Tower', memberCount: 2, members: [{ name: 'Ada', role: 'stream:owner' }, { name: 'Bob' }], pendingInvites: [{ invitee: 'carol@example.com' }] });
+		});
+
+		it('aggregates project activity and honours the day window', async () => {
+			const now = Date.now();
+			const iso = (daysAgo: number) => new Date(now - daysAgo * 86_400_000).toISOString();
+			const { ctx } = makeContext(() => ({
+				data: {
+					project: {
+						versions: {
+							totalCount: 3,
+							items: [
+								{ id: 'v1', createdAt: iso(1), authorUser: { name: 'Ada' }, model: { name: 'Arch' }, message: 'walls' },
+								{ id: 'v2', createdAt: iso(2), authorUser: { name: 'Ada' }, model: { name: 'Struct' } },
+								{ id: 'v3', createdAt: iso(40), authorUser: { name: 'Bob' }, model: { name: 'Arch' } },
+							],
+						},
+					},
+				},
+			}));
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'project_activity', params: { projectId: PROJECT, days: 7 } });
+			expect(out.data).toMatchObject({ totalVersions: 3, returned: 2, sinceDays: 7, byAuthor: [{ name: 'Ada', versions: 2 }] });
+			expect(out.data.recent).toHaveLength(2);
+		});
+
+		it('only offers comment edit/resolve when writes are enabled', async () => {
+			const { ctx } = makeContext(() => ({ data: {} }));
+			const tool = await supply(ctx);
+			expect(tool.description).not.toContain('- resolve_comment(');
+			const refused = await callTool(tool, { method: 'resolve_comment', params: { projectId: PROJECT, commentId: 'issue1' } });
+			expect(refused.ok).toBe(false);
+		});
+
+		it('resolves and edits comments through the Issues API when writes are enabled', async () => {
+			const { ctx, calls } = makeContext((call) => ({
+				data: { projectMutations: { issues: { updateIssue: { id: 'issue1', status: call.variables.status ?? 'open' } } } },
+			}), { allowWriteOperations: true });
+			const tool = await supply(ctx);
+
+			const resolved = await callTool(tool, { method: 'resolve_comment', params: { projectId: PROJECT, commentId: 'issue1' } });
+			expect(resolved.data).toMatchObject({ success: true, resolved: true, status: 'resolved' });
+			expect(calls[0].variables).toMatchObject({ projectId: PROJECT, issueId: 'issue1', status: 'resolved' });
+
+			const reopened = await callTool(tool, { method: 'resolve_comment', params: { projectId: PROJECT, commentId: 'issue1', resolved: false } });
+			expect(reopened.data).toMatchObject({ resolved: false });
+			expect(calls[1].variables.status).toBe('open');
+
+			await callTool(tool, { method: 'edit_comment', params: { projectId: PROJECT, commentId: 'issue1', text: 'Fixed in v3' } });
+			expect(calls[2].variables.description.content[0].content[0].text).toBe('Fixed in v3');
+		});
+
+		it('does not remember a project for comment writes', async () => {
+			const { ctx, calls } = makeContext(() => ({ data: { project: { versions: { totalCount: 0, items: [] } } } }), { allowWriteOperations: true });
+			const tool = await supply(ctx);
+			await callTool(tool, { method: 'project_activity', params: { projectId: PROJECT } }); // a read remembers the project
+			const result = await callTool(tool, { method: 'resolve_comment', params: { commentId: 'issue1' } });
+			expect(result.ok).toBe(false);
+			expect(calls.some((c) => c.query.includes('updateIssue'))).toBe(false);
+		});
+	});
 });

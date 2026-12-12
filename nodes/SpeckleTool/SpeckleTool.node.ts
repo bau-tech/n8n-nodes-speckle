@@ -58,6 +58,10 @@ export const AVAILABLE_OPERATIONS = [
     { name: 'Project Comments', value: 'project_comments', description: 'List comments for a project' },
     { name: 'Create Comment', value: 'create_comment', description: 'Create a comment (requires input object)' },
     { name: 'Reply Comment', value: 'reply_comment', description: 'Reply to a comment (requires input object)' },
+    { name: 'Resolve Comment', value: 'resolve_comment', description: 'Mark a comment/issue resolved (or reopen it)' },
+    { name: 'Edit Comment', value: 'edit_comment', description: 'Edit the text of a comment/issue' },
+    { name: 'Project Team', value: 'project_team', description: 'Members, roles and pending invites of a project' },
+    { name: 'Project Activity', value: 'project_activity', description: 'Recent versions across all models, with who and when' },
     
     // Geometry & Metadata
     { name: 'Analyze Contents', value: 'analyze_contents', description: 'Deep statistical analysis of model/object contents. Accepts modelId (e.g. "ng20") or objectId.' },

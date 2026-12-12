@@ -1555,6 +1555,75 @@ export class SpeckleToolClient {
     return resp?.project?.issues?.items || [];
   }
 
+  async resolveComment(projectId: string, commentId: string, resolved: boolean = true): Promise<any> {
+    const resp = await this.makeGraphQLRequestWithFallback(
+      coreMutations.commentSetStatus,
+      { projectId, issueId: commentId, status: resolved ? 'resolved' : 'open' },
+      legacyMutations.commentArchive,
+      { projectId, commentId, archived: resolved },
+    );
+    const updated = resp?.projectMutations?.issues?.updateIssue;
+    return { success: resp?.projectMutations ? !!updated : !!resp?.commentMutations?.archive, commentId, resolved, status: updated?.status };
+  }
+
+  async editComment(projectId: string, commentId: string, text: string): Promise<any> {
+    const resp = await this.makeGraphQLRequestWithFallback(
+      coreMutations.commentEdit,
+      { projectId, issueId: commentId, description: buildTipTapDoc(text) },
+      legacyMutations.commentEdit,
+      { projectId, commentId, content: buildTipTapDoc(text) },
+    );
+    return resp?.projectMutations?.issues?.updateIssue ?? resp?.commentMutations?.edit;
+  }
+
+  async getProjectTeam(projectId: string): Promise<any> {
+    const resp = await this.makeGraphQLRequest(coreQueries.getProjectTeam, { projectId });
+    const project = resp?.project;
+    if (!project) throw this.createError(`Project ${projectId} not found.`);
+    const members = (project.team || []).map((m: any) => ({
+      userId: m.user?.id ?? m.id,
+      name: m.user?.name,
+      company: m.user?.company || undefined,
+      role: m.role,
+    }));
+    const pendingInvites = (project.invitedTeam || []).map((i: any) => ({ inviteId: i.inviteId, invitee: i.user?.name ?? i.title }));
+    return { project: project.name, yourRole: project.role, memberCount: members.length, members, pendingInvites };
+  }
+
+  async getProjectActivity(projectId: string, days?: number, limit?: number): Promise<any> {
+    const take = Math.min(Math.max(Math.floor(Number(limit)) || 50, 1), 200);
+    const resp = await this.makeGraphQLRequest(coreQueries.projectActivity, { projectId, limit: take });
+    const all = resp?.project?.versions?.items || [];
+    const windowDays = Number(days);
+    const cutoff = Number.isFinite(windowDays) && windowDays > 0 ? Date.now() - windowDays * 86_400_000 : 0;
+    const versions = all.filter((v: any) => new Date(v.createdAt).getTime() >= cutoff);
+
+    const count = (key: (v: any) => string | undefined) => {
+      const tally = new Map<string, number>();
+      for (const v of versions) {
+        const k = key(v) || 'Unknown';
+        tally.set(k, (tally.get(k) ?? 0) + 1);
+      }
+      return [...tally.entries()].map(([name, versionsCount]) => ({ name, versions: versionsCount })).sort((a, b) => b.versions - a.versions);
+    };
+
+    return {
+      totalVersions: resp?.project?.versions?.totalCount ?? all.length,
+      returned: versions.length,
+      ...(cutoff > 0 && { sinceDays: windowDays }),
+      byAuthor: count((v) => v.authorUser?.name),
+      byModel: count((v) => v.model?.name),
+      recent: versions.slice(0, 15).map((v: any) => ({
+        versionId: v.id,
+        model: v.model?.name,
+        author: v.authorUser?.name,
+        message: v.message || undefined,
+        createdAt: v.createdAt,
+        sourceApplication: v.sourceApplication || undefined,
+      })),
+    };
+  }
+
   async createComment(input: { projectId?: string; text?: string; resourceIdString?: string }): Promise<any> {
     const { projectId, text, resourceIdString } = input || {};
     if (!projectId || !text) throw this.createError('create_comment requires params.input = { projectId, text, resourceIdString? }');
@@ -2197,6 +2266,7 @@ export class SpeckleToolClient {
             'find_elements_by_type', 'find_elements_by_property', 'summarize_model',
             'detect_common_bim_properties', 'project_dashboard', 'analyze_project_health',
             'get_viewer_link', 'quantity_takeoff', 'model_qa', 'changes_by_category',
+            'project_team', 'project_activity',
           ];
 
           if (!mutating && needsProject.includes(method) && !params.projectId && !params.query) {
@@ -2236,6 +2306,18 @@ export class SpeckleToolClient {
           switch (method) {
             case 'help':
               return { operations: describeOperations(Object.keys(OPERATION_SIGNATURES), params.operation), note: 'projectId/modelId accept names or ids; "?" marks optional parameters.' };
+            case 'project_team':
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return await this.getProjectTeam(params.projectId);
+            case 'project_activity':
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return await this.getProjectActivity(params.projectId, params.days, params.limit);
+            case 'resolve_comment':
+              if (!params.projectId || !params.commentId) return { error: 'Missing required parameters: projectId and commentId' };
+              return await this.resolveComment(params.projectId, params.commentId, params.resolved !== false);
+            case 'edit_comment':
+              if (!params.projectId || !params.commentId || !params.text) return { error: 'Missing required parameters: projectId, commentId and text' };
+              return await this.editComment(params.projectId, params.commentId, params.text);
             case 'get_viewer_link':
               if (!params.projectId) return { error: 'Missing required parameter: projectId' };
               return this.getViewerLink(params.projectId, params.modelId, params.versionId);

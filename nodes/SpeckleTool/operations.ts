@@ -13,6 +13,8 @@ export const WRITE_OPERATIONS = new Set([
     'update_version',
     'create_comment',
     'reply_comment',
+    'resolve_comment',
+    'edit_comment',
 ]);
 
 /** Operations that permanently delete Speckle data. */
@@ -36,6 +38,9 @@ const ALIASES: Record<string, string> = {
     qa: 'model_qa',
     model_quality: 'model_qa',
     changes: 'changes_by_category',
+    team: 'project_team',
+    activity: 'project_activity',
+    resolve: 'resolve_comment',
 };
 
 /** Canonical operation name; resolves aliases and normalizes case/whitespace. */
@@ -83,6 +88,10 @@ export const OPERATION_SIGNATURES: Record<string, string> = {
     project_comments: 'projectId, limit?',
     create_comment: 'input{projectId, text, resourceIdString?}',
     reply_comment: 'input{projectId, commentId, text}',
+    resolve_comment: 'projectId, commentId, resolved? (default true)',
+    edit_comment: 'projectId, commentId, text',
+    project_team: 'projectId',
+    project_activity: 'projectId, days?, limit?',
     analyze_contents: 'projectId?, modelId',
     get_model_content: 'projectId, modelId',
     get_model_elements: 'projectId?, modelId, typeFilter?, limit?',
