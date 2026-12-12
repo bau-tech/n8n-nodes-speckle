@@ -36,6 +36,7 @@ export const queries = {
         updatedAt
         role
         models(limit: $modelLimit) {
+          totalCount
           items {
             id
             name
@@ -124,6 +125,7 @@ export const queries = {
       project(id: $projectId) {
         model(id: $modelId) {
           versions(limit: $limit) {
+            totalCount
             items {
               id
               message

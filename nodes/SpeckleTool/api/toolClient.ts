@@ -1866,6 +1866,22 @@ export class SpeckleToolClient {
     return this.getModelVersions(projectId, modelId, limit);
   }
 
+  /** Paged variants for the tool surface: tell the agent when more items exist than were returned. */
+  async listModelsPage(projectId: string, limit: number = 20): Promise<{ items: any[]; totalCount: number; hasMore: boolean }> {
+    const project = await this.getProject(projectId, limit);
+    const items = project?.models?.items || [];
+    const totalCount = project?.models?.totalCount ?? items.length;
+    return { items, totalCount, hasMore: totalCount > items.length };
+  }
+
+  async listVersionsPage(projectId: string, modelId: string, limit: number = 20): Promise<{ items: any[]; totalCount: number; hasMore: boolean }> {
+    const resp = await this.makeGraphQLRequest(queries.getModelVersions, { projectId, modelId, limit });
+    const versions = resp?.project?.model?.versions;
+    const items = versions?.items || [];
+    const totalCount = versions?.totalCount ?? items.length;
+    return { items, totalCount, hasMore: totalCount > items.length };
+  }
+
   async getObject(projectId: string, objectId: string): Promise<any> {
       return this.fetchObject(projectId, objectId);
   }
@@ -2279,10 +2295,10 @@ export class SpeckleToolClient {
             }
             case 'list_models':
               if (!params.projectId) return { error: 'Could not auto-discover project. Please specify a project name.' };
-              return await this.listModels(params.projectId, params.limit || 20);
+              return await this.listModelsPage(params.projectId, params.limit || 20);
             case 'list_versions':
               if (!params.projectId || !params.modelId) return { error: 'Could not auto-discover project/model. Please specify a model name.' };
-              return await this.listVersions(params.projectId, params.modelId, params.limit || 20);
+              return await this.listVersionsPage(params.projectId, params.modelId, params.limit || 20);
             case 'get_version':
               if (!params.projectId || !params.versionId) return { error: 'Missing required parameters: projectId and versionId' };
               return await this.getVersion(params.projectId, params.versionId);
