@@ -114,3 +114,54 @@ describe('operations metadata', () => {
 		expect(describeOperations([], 'nope')).toHaveProperty('error');
 	});
 });
+
+import { buildInsights, detectQuantityAnomalies } from '../../../nodes/SpeckleTool/helpers/ModelAnalytics';
+
+describe('detectQuantityAnomalies', () => {
+	const walls = (areas: number[]) => areas.map((area, i) => wall(String(i), { properties: { Area: area } }));
+
+	it('flags zero quantities among positive ones', () => {
+		const anomalies = detectQuantityAnomalies(walls([10, 11, 12, 10, 0]));
+		expect(anomalies).toEqual([expect.objectContaining({ type: 'zero_quantity', severity: 'high', measure: 'area', count: 1, sampleElementIds: ['4'] })]);
+	});
+	it('flags values far outside the interquartile range', () => {
+		const anomalies = detectQuantityAnomalies(walls([10, 11, 12, 10, 11, 12, 10, 11, 12, 500]));
+		expect(anomalies).toEqual([expect.objectContaining({ type: 'outlier', measure: 'area', count: 1, sampleElementIds: ['9'] })]);
+	});
+	it('ignores small or uniform groups', () => {
+		expect(detectQuantityAnomalies(walls([10, 500, 12]))).toEqual([]);
+		expect(detectQuantityAnomalies(walls([10, 10, 10, 10, 10, 10, 10, 10, 10]))).toEqual([]);
+	});
+});
+
+describe('buildInsights', () => {
+	it('summarizes categories, health and recommendations', () => {
+		const elements = [wall('1'), wall('2'), { id: '3', applicationId: 'x', category: 'Doors' }];
+		const takeoff = quantityTakeoff(elements, { measures: ['area'] });
+		const { insights, recommendations } = buildInsights(takeoff, modelQa(elements), []);
+		expect(insights[0]).toMatch(/3 elements in 2 categories; largest: Walls \(67%\)/);
+		expect(insights.join(' ')).toMatch(/Walls make up 100% of the total area/);
+		expect(insights.join(' ')).toMatch(/health score/);
+		expect(recommendations.length).toBeGreaterThan(0);
+	});
+	it('handles an empty version', () => {
+		const { insights } = buildInsights(quantityTakeoff([]), modelQa([]), []);
+		expect(insights).toEqual(['No BIM elements were found in this version.']);
+	});
+});
+
+import { SpeckleDataAnalyzer } from '../../../nodes/SpeckleTool/helpers/SpeckleDataAnalyzer';
+
+describe('next-step suggestions', () => {
+	const analyzer = new SpeckleDataAnalyzer();
+	it('suggests quantities and QA after exploring a model, never repeating what was done', () => {
+		const suggestions = analyzer.generateSuggestions([{ method: 'summarize_model' }, { method: 'model_qa' }], { projectId: 'p', modelId: 'm' });
+		const methods = suggestions.map((s) => s.suggestedAction.method);
+		expect(methods).toContain('quantity_takeoff');
+		expect(methods).not.toContain('model_qa');
+		expect(suggestions[0].suggestedAction.params).toMatchObject({ projectId: 'p', modelId: 'm' });
+	});
+	it('returns at most three suggestions', () => {
+		expect(analyzer.generateSuggestions([{ method: 'summarize_model' }, { method: 'list_versions' }, { method: 'find_elements_by_type' }], { modelId: 'm' }).length).toBeLessThanOrEqual(3);
+	});
+});

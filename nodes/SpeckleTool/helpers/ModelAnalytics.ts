@@ -332,3 +332,131 @@ export function buildViewerLink(serverUrl: string, projectId: string, modelId?: 
     if (!modelId) return `${base}/projects/${projectId}`;
     return `${base}/projects/${projectId}/models/${modelId}${versionId ? `@${versionId}` : ''}`;
 }
+
+export interface Anomaly {
+    type: 'zero_quantity' | 'outlier';
+    severity: 'low' | 'medium' | 'high';
+    category: string;
+    measure: Measure;
+    description: string;
+    count: number;
+    sampleElementIds: string[];
+}
+
+const percentile = (sorted: number[], p: number): number => {
+    const index = (sorted.length - 1) * p;
+    const lower = Math.floor(index);
+    const upper = Math.ceil(index);
+    return sorted[lower] + (sorted[upper] - sorted[lower]) * (index - lower);
+};
+
+/**
+ * Per-category quantity anomalies: zero/negative values among otherwise positive ones, and
+ * values far outside the interquartile range (3 x IQR fences, at least 8 samples).
+ */
+export function detectQuantityAnomalies(elements: any[], sourceApplication?: string): Anomaly[] {
+    const samples = new Map<string, Record<Measure, Array<{ id: string; value: number }>>>();
+    elements.forEach((el, index) => {
+        const category = normalizeElementCategory(el, sourceApplication);
+        const bucket = samples.get(category) ?? { area: [], volume: [], length: [] };
+        samples.set(category, bucket);
+        for (const measure of ['area', 'volume', 'length'] as Measure[]) {
+            const value = readMeasure(el, measure);
+            if (value !== undefined) bucket[measure].push({ id: String(el?.id ?? `#${index}`), value });
+        }
+    });
+
+    const anomalies: Anomaly[] = [];
+    for (const [category, bucket] of samples) {
+        for (const measure of ['area', 'volume', 'length'] as Measure[]) {
+            const values = bucket[measure];
+            if (values.length < 5) continue;
+
+            const nonPositive = values.filter((v) => v.value <= 0);
+            if (nonPositive.length > 0 && nonPositive.length < values.length) {
+                anomalies.push({
+                    type: 'zero_quantity',
+                    severity: 'high',
+                    category,
+                    measure,
+                    description: `${nonPositive.length} of ${values.length} ${category} have a zero or negative ${measure}`,
+                    count: nonPositive.length,
+                    sampleElementIds: nonPositive.slice(0, SAMPLE_SIZE).map((v) => v.id),
+                });
+            }
+
+            const positive = values.filter((v) => v.value > 0);
+            if (positive.length < 8) continue;
+            const sorted = positive.map((v) => v.value).sort((a, b) => a - b);
+            const q1 = percentile(sorted, 0.25);
+            const q3 = percentile(sorted, 0.75);
+            const iqr = q3 - q1;
+            if (iqr === 0) continue;
+            const low = q1 - 3 * iqr;
+            const high = q3 + 3 * iqr;
+            const outliers = positive.filter((v) => v.value < low || v.value > high);
+            if (outliers.length > 0) {
+                anomalies.push({
+                    type: 'outlier',
+                    severity: outliers.length / positive.length < 0.02 ? 'medium' : 'low',
+                    category,
+                    measure,
+                    description: `${outliers.length} of ${positive.length} ${category} have an unusual ${measure} (typical ${round(q1)} to ${round(q3)})`,
+                    count: outliers.length,
+                    sampleElementIds: outliers.slice(0, SAMPLE_SIZE).map((v) => v.id),
+                });
+            }
+        }
+    }
+
+    const rank = { high: 0, medium: 1, low: 2 };
+    return anomalies.sort((a, b) => rank[a.severity] - rank[b.severity] || b.count - a.count);
+}
+
+/** Plain-language findings and follow-ups derived from take-off, QA and anomaly results. */
+export function buildInsights(takeoff: TakeoffResult, qa: QaResult, anomalies: Anomaly[]): { insights: string[]; recommendations: string[] } {
+    const insights: string[] = [];
+    const recommendations: string[] = [];
+    const total = takeoff.totalElements;
+
+    if (total === 0) {
+        return { insights: ['No BIM elements were found in this version.'], recommendations: ['Check that the model was published with its elements, not only geometry.'] };
+    }
+
+    const top = takeoff.groups.slice(0, 3).map((g) => `${g.group} (${Math.round((g.count / total) * 100)}%)`);
+    insights.push(`${total} elements in ${takeoff.groups.length} categories; largest: ${top.join(', ')}.`);
+
+    for (const measure of ['area', 'volume'] as Measure[]) {
+        const withMeasure = takeoff.groups.filter((g) => (g.totals[measure]?.sum ?? 0) > 0);
+        const sum = withMeasure.reduce((acc, g) => acc + (g.totals[measure]?.sum ?? 0), 0);
+        if (sum > 0) {
+            const biggest = [...withMeasure].sort((a, b) => (b.totals[measure]!.sum) - (a.totals[measure]!.sum))[0];
+            insights.push(`${biggest.group} make up ${Math.round((biggest.totals[measure]!.sum / sum) * 100)}% of the total ${measure}.`);
+        }
+    }
+
+    insights.push(`Data health score is ${qa.healthScore}/100 (${qa.elementsWithIssues} of ${total} elements have at least one issue).`);
+
+    const worst = [...qa.checks].filter((c) => c.count > 0).sort((a, b) => b.count - a.count)[0];
+    if (worst) {
+        insights.push(`Most common issue: ${worst.description.toLowerCase()} (${worst.count}, ${worst.percentage}%).`);
+        if (worst.percentage >= 5) recommendations.push(`Fix "${worst.check}" first: it affects ${worst.percentage}% of elements.`);
+    }
+    if (qa.checks.find((c) => c.check === 'duplicate_application_id')?.count) {
+        recommendations.push('Resolve duplicate applicationIds before relying on version comparisons, which match elements by that id.');
+    }
+    for (const measure of takeoff.measures) {
+        const c = takeoff.coverage[measure];
+        if (c && c.withValue > 0 && c.withValue / c.total < 0.5) {
+            recommendations.push(`Only ${c.withValue} of ${c.total} elements have a ${measure}; check the connector's export settings before using ${measure} totals.`);
+        }
+    }
+    if (anomalies.length > 0) {
+        insights.push(`${anomalies.length} quantity anomalies found, e.g. ${anomalies[0].description}.`);
+        recommendations.push('Review the flagged elements in the viewer; zero quantities usually mean unplaced or broken elements.');
+    } else {
+        insights.push('No quantity anomalies detected.');
+    }
+
+    return { insights, recommendations };
+}

@@ -11,7 +11,7 @@ import { buildTipTapDoc, issueTitle } from '../../Speckle/utils/tiptap';
 import { queries, mutations } from '../graphql/toolQueries';
 import { isRealBIMElement } from '../../Speckle/metadataExtractor';
 import { OPERATION_SIGNATURES, describeOperations, isMutatingOperation, normalizeOperationName } from '../operations';
-import { GroupBy, Measure, buildViewerLink, changesByCategory, modelQa, quantityTakeoff } from '../helpers/ModelAnalytics';
+import { GroupBy, Measure, buildInsights, buildViewerLink, changesByCategory, detectQuantityAnomalies, modelQa, quantityTakeoff } from '../helpers/ModelAnalytics';
 import { QueryTemplateSystem } from '../helpers/QueryTemplateSystem';
 import { WorkspaceManager } from '../helpers/WorkspaceManager';
 import { AdvancedHelpers } from '../helpers/AdvancedHelpers';
@@ -1876,186 +1876,73 @@ export class SpeckleToolClient {
    * Flatten a Speckle object tree into a list of element nodes, following the
    * same `@elements`/`elements`/`displayValue` traversal used by analyzeContents.
    */
-  private flattenObjectTree(rootObject: any, limit: number = 1000): any[] {
-    const elements: any[] = [];
+  /** Full analysis: overview, quantities, data health, anomalies and plain-language findings. */
+  async analyzeModelData(params: Record<string, any>): Promise<any> {
+    const { version, elements, truncated } = await this.loadModelElements(params);
+    const takeoff = quantityTakeoff(elements, { groupBy: 'category', sourceApplication: version.sourceApplication });
+    const qa = modelQa(elements);
+    const anomalies = detectQuantityAnomalies(elements, version.sourceApplication);
+    const { insights, recommendations } = buildInsights(takeoff, qa, anomalies);
 
-    const visit = (node: any) => {
-      if (!node || typeof node !== 'object' || elements.length >= limit) return;
-      elements.push(node);
-
-      if (node['@elements'] && Array.isArray(node['@elements'])) {
-        node['@elements'].forEach(visit);
-      } else if (node.elements && Array.isArray(node.elements)) {
-        node.elements.forEach(visit);
-      } else if (node.displayValue && Array.isArray(node.displayValue)) {
-        node.displayValue.forEach(visit);
-      }
+    const result: Record<string, any> = {
+      versionId: version.id,
+      sourceApplication: version.sourceApplication,
+      partial: truncated,
+      elementsAnalyzed: elements.length,
+      insights,
+      recommendations,
+      categories: takeoff.groups.slice(0, 10).map((g) => ({ category: g.group, count: g.count, ...g.totals })),
+      dataHealth: { healthScore: qa.healthScore, elementsWithIssues: qa.elementsWithIssues, issues: qa.checks.filter((c) => c.count > 0).map((c) => ({ check: c.check, count: c.count })) },
+      anomalies: anomalies.slice(0, 10),
     };
-    visit(rootObject);
-
-    return elements;
-  }
-
-  /**
-   * Fetch the latest version's real object tree and flatten it into a list of
-   * element nodes (not the human-readable summary strings from getModelContent).
-   * The analyzers need actual `speckle_type`/`parameters`/`geometry` data to work.
-   */
-  private async fetchModelElementsForAnalysis(projectId: string, modelId: string, limit: number = 1000): Promise<any[]> {
-    const latest = await this.getLatestVersion(projectId, modelId);
-    if (!latest) throw new Error(`No versions found for model ${modelId}`);
-
-    const rootObject = await this.fetchObject(projectId, latest.referencedObject);
-    return this.flattenObjectTree(rootObject, limit);
-  }
-
-  async analyzeModelData(projectId: string, modelId: string, includeHistorical: boolean = false): Promise<any> {
-    try {
-      // Get real model elements and metadata
-      const modelElements = await this.fetchModelElementsForAnalysis(projectId, modelId);
-      const modelInfo = await this.getModel(projectId, modelId);
-
-      // Get historical data if requested
-      let historicalData: any[] = [];
-      if (includeHistorical) {
-        const versions = await this.getModelVersions(projectId, modelId, 5);
-        historicalData = await Promise.all(
-          versions.slice(0, 3).map(async (version: any) => {
-            try {
-              return await this.getVersion(projectId, version.id);
-            } catch (e) {
-              return null;
-            }
-          })
-        ).then(results => results.filter(r => r !== null));
-      }
-
-      // Perform automated analysis
-      const analysis = await this.dataAnalyzer.analyzeModelData(
-        modelElements,
-        modelInfo,
-        historicalData
-      );
-
-      return {
-        modelId,
-        projectId,
-        analysis,
-        metadata: {
-          analyzedAt: new Date().toISOString(),
-          includeHistorical,
-          historicalVersions: historicalData.length,
-          elementsAnalyzed: modelElements.length,
-        },
-      };
-    } catch (error) {
-      throw this.createError(`Failed to analyze model data: ${error}`);
+    if (params.includeHistorical) {
+      const changes = await this.changesByCategoryOperation(params);
+      result.changesSincePreviousVersion = changes.error ? { note: changes.error } : { totals: changes.totals, impact: changes.impact, byCategory: changes.byCategory.slice(0, 8) };
     }
+    return result;
   }
 
-  async detectAnomalies(projectId: string, modelId: string): Promise<any> {
-    try {
-      // Get real model elements and metadata for anomaly detection
-      const modelElements = await this.fetchModelElementsForAnalysis(projectId, modelId);
-      const modelInfo = await this.getModel(projectId, modelId);
-
-      // Focus analysis on anomalies
-      const analysis = await this.dataAnalyzer.analyzeModelData(modelElements, modelInfo);
-
-      return {
-        modelId,
-        projectId,
-        anomalies: analysis.anomalies,
-        anomalyCount: analysis.anomalies.length,
-        severityBreakdown: {
-          critical: analysis.anomalies.filter(a => a.severity === 'critical').length,
-          high: analysis.anomalies.filter(a => a.severity === 'high').length,
-          medium: analysis.anomalies.filter(a => a.severity === 'medium').length,
-          low: analysis.anomalies.filter(a => a.severity === 'low').length,
-        },
-        recommendations: analysis.recommendations,
-      };
-    } catch (error) {
-      throw this.createError(`Failed to detect anomalies: ${error}`);
-    }
+  /** Data-quality problems and unusual quantities, with sample element ids to inspect. */
+  async detectAnomalies(params: Record<string, any>): Promise<any> {
+    const { version, elements, truncated } = await this.loadModelElements(params);
+    const qa = modelQa(elements);
+    const quantity = detectQuantityAnomalies(elements, version.sourceApplication);
+    const dataIssues = qa.checks.filter((c) => c.count > 0);
+    return {
+      versionId: version.id,
+      partial: truncated,
+      elementsAnalyzed: elements.length,
+      healthScore: qa.healthScore,
+      dataIssues,
+      quantityAnomalies: quantity,
+      anomalyCount: dataIssues.length + quantity.length,
+      severityBreakdown: {
+        high: quantity.filter((a) => a.severity === 'high').length,
+        medium: quantity.filter((a) => a.severity === 'medium').length,
+        low: quantity.filter((a) => a.severity === 'low').length,
+      },
+      notes: qa.notes,
+    };
   }
 
-  async detectChanges(projectId: string, modelId: string, previousVersionId?: string): Promise<any> {
-    try {
-      // Get current version
-      const currentVersion = await this.getLatestVersion(projectId, modelId);
-      if (!currentVersion) {
-        throw new Error('No versions found for model');
-      }
-
-      // Get previous version (either specified or second latest)
-      let previousVersion: any;
-      if (previousVersionId) {
-        previousVersion = await this.getVersion(projectId, previousVersionId);
-      } else {
-        const versions = await this.getModelVersions(projectId, modelId, 2);
-        if (versions.length >= 2) {
-          previousVersion = await this.getVersion(projectId, versions[1].id);
-        }
-      }
-
-      if (!previousVersion) {
-        return {
-          error: 'No previous version available for comparison',
-          currentVersion: currentVersion.id,
-        };
-      }
-
-      // Fetch and flatten the real object trees for both versions so the
-      // analyzer compares actual elements, not just version metadata.
-      const [currentElements, previousElements] = await Promise.all([
-        this.fetchObject(projectId, currentVersion.referencedObject).then((root) => this.flattenObjectTree(root)),
-        this.fetchObject(projectId, previousVersion.referencedObject).then((root) => this.flattenObjectTree(root)),
-      ]);
-
-      // Perform change detection
-      const changeAnalysis = await this.dataAnalyzer.detectChanges(
-        currentElements,
-        previousElements,
-        { includeGeometry: true, includeProperties: true }
-      );
-
-      return {
-        modelId,
-        projectId,
-        currentVersion: currentVersion.id,
-        previousVersion: previousVersion.id,
-        changes: changeAnalysis,
-      };
-    } catch (error) {
-      throw this.createError(`Failed to detect changes: ${error}`);
-    }
+  /** Same data as changes_by_category, kept as its own operation name for agents that ask for "changes". */
+  async detectChanges(params: Record<string, any>): Promise<any> {
+    return this.changesByCategoryOperation(params);
   }
 
-  async generateInsights(projectId: string, modelId: string): Promise<any> {
-    try {
-      // Get real model elements and metadata for insight generation
-      const modelElements = await this.fetchModelElementsForAnalysis(projectId, modelId);
-      const modelInfo = await this.getModel(projectId, modelId);
-
-      // Generate insights
-      const analysis = await this.dataAnalyzer.analyzeModelData(modelElements, modelInfo);
-
-      return {
-        modelId,
-        projectId,
-        insights: analysis.insights,
-        keyMetrics: {
-          totalElements: analysis.stats.totalElements,
-          elementTypes: analysis.stats.elementTypeCount,
-          anomaliesDetected: analysis.anomalies.length,
-        },
-        patterns: analysis.insights.filter(i => i.includes('pattern') || i.includes('trend')),
-        recommendations: analysis.recommendations,
-      };
-    } catch (error) {
-      throw this.createError(`Failed to generate insights: ${error}`);
-    }
+  async generateInsights(params: Record<string, any>): Promise<any> {
+    const { version, elements, truncated } = await this.loadModelElements(params);
+    const takeoff = quantityTakeoff(elements, { groupBy: 'category', sourceApplication: version.sourceApplication });
+    const qa = modelQa(elements);
+    const anomalies = detectQuantityAnomalies(elements, version.sourceApplication);
+    const { insights, recommendations } = buildInsights(takeoff, qa, anomalies);
+    return {
+      versionId: version.id,
+      partial: truncated,
+      insights,
+      recommendations,
+      keyMetrics: { totalElements: elements.length, categories: takeoff.groups.length, healthScore: qa.healthScore, anomalies: anomalies.length },
+    };
   }
 
   async getPredictiveSuggestions(recentOperations?: any[], context?: any): Promise<any> {
@@ -2165,6 +2052,11 @@ export class SpeckleToolClient {
 
   /** Pages through a version's elements (no geometry) and keeps the real BIM elements. */
   private async collectElements(projectId: string, rootObjectId: string, maxElements: number): Promise<{ elements: any[]; truncated: boolean }> {
+    // Keyed under 'analysis:' so any write clears it.
+    const cacheKey = `analysis:elements:${projectId}:${rootObjectId}:${maxElements}`;
+    const cached = this.getCachedValue<{ elements: any[]; truncated: boolean }>(cacheKey);
+    if (cached) return cached;
+
     const elements: any[] = [];
     let cursor: string | null = null;
     let truncated = false;
@@ -2182,7 +2074,9 @@ export class SpeckleToolClient {
       }
       if (truncated) break;
     } while (cursor);
-    return { elements, truncated };
+    const result = { elements, truncated };
+    this.setCachedValue(cacheKey, result);
+    return result;
   }
 
   private elementLimit(value: unknown): number {
@@ -2190,10 +2084,16 @@ export class SpeckleToolClient {
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 20000) : 5000;
   }
 
-  private async quantityTakeoffOperation(params: Record<string, any>): Promise<any> {
-    if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+  /** Resolves the version and loads its elements (cached, so QA after a take-off costs nothing). */
+  private async loadModelElements(params: Record<string, any>): Promise<{ version: any; elements: any[]; truncated: boolean }> {
     const version = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
     const { elements, truncated } = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
+    return { version, elements, truncated };
+  }
+
+  private async quantityTakeoffOperation(params: Record<string, any>): Promise<any> {
+    if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+    const { version, elements, truncated } = await this.loadModelElements(params);
     const result = quantityTakeoff(elements, {
       groupBy: params.groupBy as GroupBy | undefined,
       measures: Array.isArray(params.measures) ? (params.measures as Measure[]) : undefined,
@@ -2204,8 +2104,7 @@ export class SpeckleToolClient {
 
   private async modelQaOperation(params: Record<string, any>): Promise<any> {
     if (!params.projectId) return { error: 'Missing required parameter: projectId' };
-    const version = await this.resolveVersion(params.projectId, params.modelId, params.versionId);
-    const { elements, truncated } = await this.collectElements(params.projectId, version.referencedObject, this.elementLimit(params.maxElements));
+    const { version, elements, truncated } = await this.loadModelElements(params);
     return { versionId: version.id, sourceApplication: version.sourceApplication, partial: truncated, ...modelQa(elements) };
   }
 
@@ -2267,6 +2166,7 @@ export class SpeckleToolClient {
             'detect_common_bim_properties', 'project_dashboard', 'analyze_project_health',
             'get_viewer_link', 'quantity_takeoff', 'model_qa', 'changes_by_category',
             'project_team', 'project_activity',
+            'analyze_model_data', 'detect_anomalies', 'detect_changes', 'generate_insights',
           ];
 
           if (!mutating && needsProject.includes(method) && !params.projectId && !params.query) {
@@ -2532,17 +2432,16 @@ export class SpeckleToolClient {
 
             // Automated Analysis & Insights (Phase 2)
             case 'analyze_model_data':
-              if (!params.projectId || !params.modelId) return { error: 'Could not auto-discover project/model. Please specify a model name.' };
-              return await this.analyzeModelData(params.projectId, params.modelId, params.includeHistorical);
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return await this.analyzeModelData(params);
             case 'detect_anomalies':
-              if (!params.projectId || !params.modelId) return { error: 'Could not auto-discover project/model. Please specify a model name.' };
-              return await this.detectAnomalies(params.projectId, params.modelId);
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return await this.detectAnomalies(params);
             case 'detect_changes':
-              if (!params.projectId || !params.modelId) return { error: 'Could not auto-discover project/model. Please specify a model name.' };
-              return await this.detectChanges(params.projectId, params.modelId, params.previousVersionId);
+              return await this.detectChanges(params);
             case 'generate_insights':
-              if (!params.projectId || !params.modelId) return { error: 'Could not auto-discover project/model. Please specify a model name.' };
-              return await this.generateInsights(params.projectId, params.modelId);
+              if (!params.projectId) return { error: 'Missing required parameter: projectId' };
+              return await this.generateInsights(params);
             case 'predictive_suggestions':
               return await this.getPredictiveSuggestions(params.recentOperations, params.context);
           }

@@ -199,4 +199,52 @@ describe('Speckle Tool (agent-facing behaviour)', () => {
 			expect(calls.some((c) => c.query.includes('updateIssue'))).toBe(false);
 		});
 	});
+
+	describe('analysis operations run on real element pages', () => {
+		const PROJECT = 'project1234';
+		const versionAnswer = (call: Call) => {
+			if (call.query.includes('version(id')) {
+				return { data: { project: { version: { id: call.variables.versionId, referencedObject: `root-${call.variables.versionId}`, sourceApplication: 'Revit', message: 'm', createdAt: '2026-01-01T00:00:00Z' } } } };
+			}
+			return undefined;
+		};
+		const page = (objects: any[]) => ({ data: { project: { object: { children: { totalCount: objects.length, cursor: null, objects: objects.map((data) => ({ data })) } } } } });
+		const el = (id: string, extra: any = {}) => ({ id, applicationId: `a-${id}`, category: 'Walls', name: id, level: 'L1', properties: { Area: 10 }, ...extra });
+
+		it('analyze_model_data returns insights, health and anomalies', async () => {
+			const { ctx } = makeContext((call) => versionAnswer(call) ?? page([el('1'), el('2'), el('3', { properties: { Area: 0 } }), el('4'), el('5'), el('6')]));
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'analyze_model_data', params: { projectId: PROJECT, versionId: 'version111' } });
+			expect(out.ok).toBe(true);
+			expect(out.data.elementsAnalyzed).toBe(6);
+			expect(out.data.insights[0]).toMatch(/6 elements/);
+			expect(out.data.anomalies[0]).toMatchObject({ type: 'zero_quantity' });
+			expect(out.data.dataHealth.healthScore).toBeGreaterThan(0);
+		});
+
+		it('loads the model elements once for several analyses (cache)', async () => {
+			const { ctx, calls } = makeContext((call) => versionAnswer(call) ?? page([el('1'), el('2')]));
+			const tool = await supply(ctx);
+			const args = { projectId: PROJECT, versionId: 'version111' };
+			await callTool(tool, { method: 'quantity_takeoff', params: args });
+			await callTool(tool, { method: 'model_qa', params: args });
+			await callTool(tool, { method: 'detect_anomalies', params: args });
+			expect(calls.filter((c) => c.query.includes('children(')).length).toBe(1);
+		});
+
+		it('detect_changes compares against the previous version', async () => {
+			const respond = (call: Call) => {
+				const v = versionAnswer(call);
+				if (v) return v;
+				if (call.query.includes('versions(limit')) {
+					return { data: { project: { model: { versions: { items: [{ id: 'version222', referencedObject: 'root-version222' }, { id: 'version111', referencedObject: 'root-version111' }] } } } } };
+				}
+				return page(call.query.includes('children(') && JSON.stringify(call.variables).includes('root-version222') ? [el('1'), el('2'), el('9')] : [el('1'), el('2', { id: 'old2' })]);
+			};
+			const { ctx } = makeContext(respond);
+			const tool = await supply(ctx);
+			const out = await callTool(tool, { method: 'detect_changes', params: { projectId: PROJECT, versionId: 'version222', previousVersionId: 'version111' } });
+			expect(out.data.totals).toMatchObject({ added: 1, modified: 1, removed: 0 });
+		});
+	});
 });
