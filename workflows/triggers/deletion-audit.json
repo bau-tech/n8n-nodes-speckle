@@ -1,0 +1,103 @@
+{
+  "name": "Speckle: Audit deletions",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Audit deletions\nBuilds an audit record when a project, model or version is deleted.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "stream_delete",
+          "branch_delete",
+          "commit_delete"
+        ]
+      },
+      "id": "something-deleted",
+      "name": "Something deleted",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-deletion-audit"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "when",
+              "name": "when",
+              "type": "string",
+              "value": "={{ $now.toISO() }}"
+            },
+            {
+              "id": "event",
+              "name": "event",
+              "type": "string",
+              "value": "={{ $json.payload.event.event_name }}"
+            },
+            {
+              "id": "project",
+              "name": "project",
+              "type": "string",
+              "value": "={{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "by",
+              "name": "by",
+              "type": "string",
+              "value": "={{ $json.payload.user?.name || 'Someone' }}"
+            },
+            {
+              "id": "details",
+              "name": "details",
+              "type": "string",
+              "value": "={{ $json.payload.activityMessage }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-audit-record",
+      "name": "Build audit record",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Something deleted": {
+      "main": [
+        [
+          {
+            "node": "Build audit record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

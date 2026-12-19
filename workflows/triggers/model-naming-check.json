@@ -1,0 +1,124 @@
+{
+  "name": "Speckle: Check new model names",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Check new model names\nAdds a rename note to the description of a model whose name does not start with arc-, str- or mep-. Change the pattern in the IF node.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "branch_create"
+        ]
+      },
+      "id": "model-created",
+      "name": "Model created",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-model-naming"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.payload.event.data.branch.name }}",
+              "rightValue": "^(arc|str|mep)[-_/]",
+              "operator": {
+                "type": "string",
+                "operation": "notRegex"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "name-breaks-convention-",
+      "name": "Name breaks convention?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "model",
+        "operation": "update",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.streamId }}"
+        },
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.event.data.branch.id }}"
+        },
+        "modelName": "={{ $json.payload.event.data.branch.name }}",
+        "modelDescription": "={{ ($json.payload.event.data.branch.description || '') + ' [Please rename: start with arc-, str- or mep-]' }}"
+      },
+      "id": "flag-in-description",
+      "name": "Flag in description",
+      "type": "n8n-nodes-speckle.speckle",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Model created": {
+      "main": [
+        [
+          {
+            "node": "Name breaks convention?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Name breaks convention?": {
+      "main": [
+        [
+          {
+            "node": "Flag in description",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

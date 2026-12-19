@@ -1,0 +1,119 @@
+{
+  "name": "Speckle: Ask for a version message",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Ask for a version message\nComments on a new version whose message is shorter than 5 characters.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_create"
+        ]
+      },
+      "id": "version-created",
+      "name": "Version created",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-version-message"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ ($json.payload.event.data.commit.message || '').trim().length }}",
+              "rightValue": 5,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "message-missing-",
+      "name": "Message missing?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "create",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.streamId }}"
+        },
+        "commentText": "=Please describe what changed in this version of {{ $json.payload.event.data.commit.branchName }}.",
+        "resourceIdString": "={{ $json.payload.event.data.commit.modelId }}@{{ $json.payload.event.data.commit.versionId }}"
+      },
+      "id": "ask-for-a-message",
+      "name": "Ask for a message",
+      "type": "n8n-nodes-speckle.speckle",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Version created": {
+      "main": [
+        [
+          {
+            "node": "Message missing?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message missing?": {
+      "main": [
+        [
+          {
+            "node": "Ask for a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

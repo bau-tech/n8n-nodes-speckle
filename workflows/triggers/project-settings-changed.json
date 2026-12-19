@@ -1,0 +1,67 @@
+{
+  "name": "Speckle: Report project setting changes",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Report project setting changes\nLists which project fields changed, with old and new values.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "stream_update"
+        ]
+      },
+      "id": "project-updated",
+      "name": "Project updated",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-project-settings"
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.payload;\nconst before = p.event.data.old || {};\nconst after = p.event.data.new || {};\nconst changes = Object.keys(after)\n  .filter((k) => k !== 'id' && k in before && after[k] !== before[k])\n  .map((k) => `${k}: ${before[k]} -> ${after[k]}`);\nif (!changes.length) return [];\nreturn [{ json: { project: p.stream?.name || p.streamId, changedBy: p.user?.name, changes } }];"
+      },
+      "id": "list-changes",
+      "name": "List changes",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Project updated": {
+      "main": [
+        [
+          {
+            "node": "List changes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -106,7 +106,7 @@ The **Speckle Trigger** node starts a workflow whenever a chosen event happens o
 
 - **On activation**, it creates a Speckle webhook pointing at the workflow's production webhook URL.
 - **On deactivation**, it deletes that webhook again.
-- Each time the workflow runs, the raw Speckle webhook payload (`streamId`, `webhookId`, `event.event_name`, `event.data`) is passed through as the trigger's output.
+- Each time the workflow runs, the raw Speckle webhook body is passed through as the trigger's output. Speckle wraps everything in `payload`, so expressions read `$json.payload.streamId`, `$json.payload.event.event_name` and `$json.payload.event.data`.
 
 Setup:
 1. Add a **Speckle Trigger** node.
@@ -122,6 +122,10 @@ Setup:
 > There's no event for "a brand-new project was created" — Speckle webhooks are always attached to one already-existing project, so nothing can be listening before a project exists. There's no server-wide webhook to work around this.
 
 > The Automation and Workspace resources were removed — they depend on Speckle modules (Automate, Workspaces) that aren't enabled on every self-hosted server and returned server-side errors when tested against one. If your server has these modules enabled and you'd like them back, they can be re-added.
+
+[workflows/triggers/](workflows/triggers/README.md) holds 12 ready-to-import examples.
+
+> On speckle-server 2.x releases tested, **Project Access Granted** and **Project Access Removed** send no webhook, although the server accepts them as triggers.
 
 ## Speckle Tool (AI Agent)
 
@@ -172,7 +176,7 @@ Manual Trigger → Speckle
 ```
 
 ### React to a new model version (webhook)
-See [workflows/speckle-new-model-webhook.json](workflows/speckle-new-model-webhook.json) for a ready-to-import workflow that listens for new versions via a Speckle webhook.
+See [workflows/triggers/version-summary.json](workflows/triggers/version-summary.json) for a ready-to-import workflow that comments on every new version using the Speckle Trigger. More examples are in [workflows/triggers/](workflows/triggers/README.md).
 
 ## Development
 

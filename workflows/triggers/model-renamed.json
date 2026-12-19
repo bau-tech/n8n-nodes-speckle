@@ -1,0 +1,128 @@
+{
+  "name": "Speckle: Report renamed models",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Report renamed models\nBuilds a message when a model is renamed. Other model edits are ignored.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "branch_update"
+        ]
+      },
+      "id": "model-updated",
+      "name": "Model updated",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-model-renamed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ !!$json.payload.event.data.new.name && $json.payload.event.data.new.name !== $json.payload.event.data.old.name }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "name-changed-",
+      "name": "Name changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "subject",
+              "name": "subject",
+              "type": "string",
+              "value": "=Model renamed in {{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "={{ $json.payload.user?.name || 'Someone' }} renamed \"{{ $json.payload.event.data.old.name }}\" to \"{{ $json.payload.event.data.new.name }}\". Check saved links and federation setups."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-message",
+      "name": "Build message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Model updated": {
+      "main": [
+        [
+          {
+            "node": "Name changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Name changed?": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

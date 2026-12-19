@@ -1,0 +1,128 @@
+{
+  "name": "Speckle: Report edited version messages",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Report edited version messages\nReports when the message of an existing version is changed.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_update"
+        ]
+      },
+      "id": "version-updated",
+      "name": "Version updated",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-version-edited"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.payload.event.data.new.message !== undefined && $json.payload.event.data.new.message !== $json.payload.event.data.old.message }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "message-changed-",
+      "name": "Message changed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "subject",
+              "name": "subject",
+              "type": "string",
+              "value": "=Version message edited in {{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "={{ $json.payload.user?.name || 'Someone' }} changed \"{{ $json.payload.event.data.old.message }}\" to \"{{ $json.payload.event.data.new.message }}\""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-message",
+      "name": "Build message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Version updated": {
+      "main": [
+        [
+          {
+            "node": "Message changed?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message changed?": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,0 +1,95 @@
+{
+  "name": "Speckle: Log who receives versions",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Log who receives versions\nBuilds a log row each time someone loads a version into an application.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_receive"
+        ]
+      },
+      "id": "version-received",
+      "name": "Version received",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-version-received"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "when",
+              "name": "when",
+              "type": "string",
+              "value": "={{ $now.toISO() }}"
+            },
+            {
+              "id": "project",
+              "name": "project",
+              "type": "string",
+              "value": "={{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "user",
+              "name": "user",
+              "type": "string",
+              "value": "={{ $json.payload.user?.name || 'Someone' }}"
+            },
+            {
+              "id": "application",
+              "name": "application",
+              "type": "string",
+              "value": "={{ $json.payload.event.data.sourceApplication || 'unknown' }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-log-row",
+      "name": "Build log row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Version received": {
+      "main": [
+        [
+          {
+            "node": "Build log row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

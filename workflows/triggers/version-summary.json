@@ -1,0 +1,115 @@
+{
+  "name": "Speckle: Summarise new versions",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Summarise new versions\nComments the object count and source application on every new version.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_create"
+        ]
+      },
+      "id": "version-created",
+      "name": "Version created",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-version-summary"
+    },
+    {
+      "parameters": {
+        "resource": "version",
+        "operation": "get",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.streamId }}"
+        },
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.event.data.commit.modelId }}"
+        },
+        "versionId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.event.data.commit.versionId }}"
+        }
+      },
+      "id": "get-version",
+      "name": "Get version",
+      "type": "n8n-nodes-speckle.speckle",
+      "typeVersion": 1,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "comment",
+        "operation": "create",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Version created').item.json.payload.streamId }}"
+        },
+        "commentText": "=New version of {{ $('Version created').item.json.payload.event.data.commit.branchName }}: {{ $json.totalChildrenCount }} objects, sent from {{ $json.sourceApplication || 'an unknown application' }}.",
+        "resourceIdString": "={{ $('Version created').item.json.payload.event.data.commit.modelId }}@{{ $('Version created').item.json.payload.event.data.commit.versionId }}"
+      },
+      "id": "post-summary",
+      "name": "Post summary",
+      "type": "n8n-nodes-speckle.speckle",
+      "typeVersion": 1,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Version created": {
+      "main": [
+        [
+          {
+            "node": "Get version",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get version": {
+      "main": [
+        [
+          {
+            "node": "Post summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

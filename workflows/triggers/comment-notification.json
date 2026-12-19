@@ -1,0 +1,91 @@
+{
+  "name": "Speckle: Notify about comments",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Notify about comments\nBuilds a notification for new, answered and archived comments.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "comment_created",
+          "comment_replied",
+          "comment_archived"
+        ]
+      },
+      "id": "comment-activity",
+      "name": "Comment activity",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-comments"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "subject",
+              "name": "subject",
+              "type": "string",
+              "value": "={{ ({ comment_created: 'New comment', comment_replied: 'New reply', comment_archived: 'Comment archived' })[$json.payload.event.event_name] }} in {{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "=By {{ $json.payload.user?.name || 'Someone' }}"
+            },
+            {
+              "id": "link",
+              "name": "link",
+              "type": "string",
+              "value": "={{ $json.payload.server.canonicalUrl }}/projects/{{ $json.payload.streamId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-notification",
+      "name": "Build notification",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Comment activity": {
+      "main": [
+        [
+          {
+            "node": "Build notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

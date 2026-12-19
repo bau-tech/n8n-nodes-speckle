@@ -1,0 +1,93 @@
+{
+  "name": "Speckle: Track access requests and invitations",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Track access requests and invitations\nBuilds a notification for access requests and project invitations. Direct role changes send no webhook on speckle-server 2.x releases tested.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "stream_access_request_sent",
+          "stream_access_request_declined",
+          "stream_invite_sent",
+          "stream_permissions_invite_accepted",
+          "stream_invite_declined"
+        ]
+      },
+      "id": "access-activity",
+      "name": "Access activity",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-access"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "subject",
+              "name": "subject",
+              "type": "string",
+              "value": "={{ ({ stream_access_request_sent: 'Access requested', stream_access_request_declined: 'Access request declined', stream_invite_sent: 'Invitation sent', stream_permissions_invite_accepted: 'Invitation accepted', stream_invite_declined: 'Invitation declined' })[$json.payload.event.event_name] }}: {{ $json.payload.stream?.name || $json.payload.streamId }}"
+            },
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "={{ $json.payload.user?.name || 'Someone' }}: {{ $json.payload.activityMessage }}"
+            },
+            {
+              "id": "link",
+              "name": "link",
+              "type": "string",
+              "value": "={{ $json.payload.server.canonicalUrl }}/projects/{{ $json.payload.streamId }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-notification",
+      "name": "Build notification",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Access activity": {
+      "main": [
+        [
+          {
+            "node": "Build notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.3.0
+
+### Added
+- 12 example workflows for the Speckle Trigger in `workflows/triggers/`.
+- The `workflows/` folder is now part of the npm package.
+
+### Removed
+- The outdated workflows/speckle-new-model-webhook.json example, which listened for an event Speckle does not send.
+
+### Fixed
+- README: the trigger output is wrapped in `payload`.
+
 ## 2.2.0
 
 ### Added

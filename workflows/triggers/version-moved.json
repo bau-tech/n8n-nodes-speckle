@@ -1,0 +1,112 @@
+{
+  "name": "Speckle: Report moved versions",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Report moved versions\nLooks up the target model and reports that a version was moved there.\n\n**Setup:** choose your Speckle credential, pick the project in the trigger, then activate.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "setup",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ]
+    },
+    {
+      "parameters": {
+        "projectId": "",
+        "events": [
+          "commit_move"
+        ]
+      },
+      "id": "version-moved",
+      "name": "Version moved",
+      "type": "n8n-nodes-speckle.speckleTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "speckle-example-version-moved"
+    },
+    {
+      "parameters": {
+        "resource": "model",
+        "operation": "get",
+        "projectId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.streamId }}"
+        },
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.payload.event.data.newBranchId }}"
+        }
+      },
+      "id": "get-target-model",
+      "name": "Get target model",
+      "type": "n8n-nodes-speckle.speckle",
+      "typeVersion": 1,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "text",
+              "name": "text",
+              "type": "string",
+              "value": "={{ $('Version moved').item.json.payload.activityMessage }} to model \"{{ $json.name }}\""
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-message",
+      "name": "Build message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Version moved": {
+      "main": [
+        [
+          {
+            "node": "Get target model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get target model": {
+      "main": [
+        [
+          {
+            "node": "Build message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
